@@ -15758,18 +15758,20 @@ private struct SettingsMiniButton: View {
 }
 
 private extension View {
-    @ViewBuilder
     func settingsGlass<S: InsettableShape>(shape: S, isProminent: Bool) -> some View {
-        if #available(tvOS 26.0, macOS 26.0, *) {
-            self
-                .background(isProminent ? Color.white.opacity(0.13) : Color.white.opacity(0.045), in: shape)
-                .glassEffect(.regular, in: shape)
-        } else {
-            self.background(
-                (isProminent ? Color.white.opacity(0.18) : Color.white.opacity(0.07)),
-                in: shape
-            )
+        Group {
+            if #available(tvOS 26.0, macOS 26.0, *) {
+                self
+                    .background(isProminent ? Color.white.opacity(0.13) : Color.white.opacity(0.045), in: shape)
+                    .glassEffect(.regular, in: shape)
+            } else {
+                self.background(
+                    (isProminent ? Color.white.opacity(0.18) : Color.white.opacity(0.07)),
+                    in: shape
+                )
+            }
         }
+        .liquidGlassPressSurface(shape)
     }
 }
 

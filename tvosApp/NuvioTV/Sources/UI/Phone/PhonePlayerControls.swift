@@ -26,6 +26,8 @@ struct PhonePlayerControls: View {
     @ObservedObject private var cast = PhoneCastController.shared
     /// This player's stream is on the Cast device and the phone is its remote.
     @State private var isCasting = false
+    @State private var airPlayTrigger = PhoneSystemButtonTrigger()
+    @State private var castTrigger = PhoneSystemButtonTrigger()
     @AppStorage(PhoneScreenMode.storageKey) private var screenModeRaw = PhoneScreenMode.fit.rawValue
     @ObservedObject private var mini = PhoneMiniPlayerState.shared
     /// The phone is upright: video in a box at the top, the controls deck and
@@ -462,6 +464,7 @@ struct PhonePlayerControls: View {
                             } else {
                                 Image(systemName: isPlaying ? "pause.fill" : "play.fill")
                                     .font(.system(size: 34))
+                                    .contentTransition(.symbolEffect(.replace))
                             }
                         }
                     }
@@ -728,11 +731,11 @@ struct PhonePlayerControls: View {
     private var topBar: some View {
         HStack(alignment: .center, spacing: 12) {
             Button(action: onClose) {
-                Image(systemName: "xmark")
-                    .font(.title3.weight(.semibold))
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
+                PhoneGlassCircle(diameter: 44) {
+                    Image(systemName: "xmark").font(.body.weight(.semibold))
+                }
             }
+            .buttonStyle(LiquidGlassButtonStyle(systemSwells: true))
             .accessibilityLabel("Close player")
 
             VStack(alignment: .leading, spacing: 2) {
@@ -745,70 +748,94 @@ struct PhonePlayerControls: View {
             Spacer(minLength: 8)
 
             if isReady {
-                // AirPlay. AetherEngine moves its loopback stream onto the LAN
-                // while a receiver is active, so the video itself goes across;
-                // under MPV only the audio can be routed.
-                PhoneRoutePicker(
-                    prioritizesVideo: viewModel.activeEngineKind == .aether,
-                    player: { viewModel.aetherController.engine.currentAVPlayer },
-                    onSoundOnly: {
-                        viewModel.showCastMessage(
-                            "This stream plays in Omni's own player, so AirPlay can send its sound but not the picture"
-                        )
+                // The top-right cluster sits in one glass container, as in
+                // Apple's own player, so neighbouring circles blend as they swell.
+                PhoneGlassGroup {
+                    HStack(spacing: 10) {
+                        // AirPlay. AetherEngine moves its loopback stream onto the LAN
+                        // while a receiver is active, so the video itself goes across;
+                        // under MPV only the audio can be routed.
+                        // The system AirPlay and Cast controls would take the
+                        // touch before the glass sees it, so they sit inert
+                        // inside a glass button that presses them on release.
+                        Button { airPlayTrigger.fire() } label: {
+                            PhoneGlassCircle(diameter: 44) {
+                                PhoneRoutePicker(
+                                    prioritizesVideo: viewModel.activeEngineKind == .aether,
+                                    player: { viewModel.aetherController.engine.currentAVPlayer },
+                                    onSoundOnly: {
+                                        viewModel.showCastMessage(
+                                            "This stream plays in Omni's own player, so AirPlay can send its sound but not the picture"
+                                        )
+                                    },
+                                    trigger: airPlayTrigger
+                                )
+                                .frame(width: 30, height: 30)
+                                .allowsHitTesting(false)
+                            }
+                        }
+                        .buttonStyle(LiquidGlassButtonStyle(systemSwells: true))
+                        .accessibilityLabel("AirPlay")
+
+                        Button { castTrigger.fire() } label: {
+                            PhoneGlassCircle(diameter: 44) {
+                                PhoneCastButton(trigger: castTrigger)
+                                    .frame(width: 24, height: 24)
+                                    .allowsHitTesting(false)
+                            }
+                        }
+                        .buttonStyle(LiquidGlassButtonStyle(systemSwells: true))
+                        .accessibilityLabel("Cast")
+
+                        if viewModel.isPictureInPictureSupported, viewModel.isPictureInPicturePossible {
+                            Button { viewModel.togglePictureInPicture() } label: {
+                                PhoneGlassCircle(diameter: 44) {
+                                    Image(systemName: viewModel.isPictureInPictureActive ? "pip.exit" : "pip.enter")
+                                        .font(.body.weight(.medium))
+                                }
+                            }
+                            .buttonStyle(LiquidGlassButtonStyle(systemSwells: true))
+                            .accessibilityLabel("Picture in Picture")
+                        }
                     }
-                )
-                    .frame(width: 44, height: 44)
-                    .accessibilityLabel("AirPlay")
-            }
-
-            if isReady {
-                PhoneCastButton()
-                    .frame(width: 44, height: 44)
-                    .accessibilityLabel("Cast")
-            }
-
-            if isReady, viewModel.isPictureInPictureSupported, viewModel.isPictureInPicturePossible {
-                Button { viewModel.togglePictureInPicture() } label: {
-                    Image(systemName: viewModel.isPictureInPictureActive ? "pip.exit" : "pip.enter")
-                        .font(.title3)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
                 }
-                .accessibilityLabel("Picture in Picture")
             }
         }
     }
 
+    /// Round Liquid Glass buttons: pressed, the glass swells and lenses the
+    /// picture while the glyph sinks, then it all springs back, and play and
+    /// pause morph into each other.
     private var transport: some View {
-        HStack(spacing: 56) {
-            Button { viewModel.skipBackward(); reveal() } label: {
-                Image(systemName: "gobackward.\(viewModel.seekStepSeconds)")
-                    .font(.title)
-                    .frame(width: 52, height: 52)
-                    .contentShape(Rectangle())
-            }
-            .disabled(viewModel.isLiveStream)
-            Button { viewModel.togglePlayPause(); reveal() } label: {
-                Group {
-                    if viewModel.status == .buffering {
-                        // The shared player draws the buffering spinner in
-                        // the centre; a second one here stacked on top of it.
-                        Color.clear
-                    } else {
-                        Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+        PhoneGlassGroup {
+            HStack(spacing: 44) {
+                Button { viewModel.skipBackward(); reveal() } label: {
+                    PhoneGlassCircle(diameter: 64) {
+                        Image(systemName: "gobackward.\(viewModel.seekStepSeconds)").font(.title)
                     }
                 }
-                .font(.largeTitle)
-                .frame(width: 64, height: 64)
-                .contentShape(Rectangle())
+                .disabled(viewModel.isLiveStream)
+                Button { viewModel.togglePlayPause(); reveal() } label: {
+                    PhoneGlassCircle(diameter: 84) {
+                        if viewModel.status == .buffering {
+                            // The shared player draws the buffering spinner in
+                            // the centre; a second one here stacked on top of it.
+                            Color.clear
+                        } else {
+                            Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+                                .font(.system(size: 36, weight: .semibold))
+                                .contentTransition(.symbolEffect(.replace))
+                        }
+                    }
+                }
+                Button { viewModel.skipForward(); reveal() } label: {
+                    PhoneGlassCircle(diameter: 64) {
+                        Image(systemName: "goforward.\(viewModel.seekStepSeconds)").font(.title)
+                    }
+                }
+                .disabled(viewModel.isLiveStream)
             }
-            Button { viewModel.skipForward(); reveal() } label: {
-                Image(systemName: "goforward.\(viewModel.seekStepSeconds)")
-                    .font(.title)
-                    .frame(width: 52, height: 52)
-                    .contentShape(Rectangle())
-            }
-            .disabled(viewModel.isLiveStream)
+            .buttonStyle(LiquidGlassButtonStyle(systemSwells: true))
         }
     }
 
@@ -871,12 +898,17 @@ struct PhonePlayerControls: View {
                 if showLabel { Text(title).lineLimit(1) }
             }
             .font(.subheadline.weight(.semibold))
+            .liquidGlassGlyph()
+            .shadow(color: .black.opacity(0.35), radius: 3, x: 0, y: 1)
             .padding(.horizontal, showLabel ? 12 : 10)
             .frame(minWidth: 44, minHeight: 36)
-            .background(.white.opacity(0.14), in: Capsule())
+            .modifier(PhoneClearGlassCapsule())
             .contentShape(Capsule())
             .fixedSize()
         }
+        // Clear Liquid Glass, like the transport above it: it swells and
+        // lenses under the finger, and the label sinks with it.
+        .buttonStyle(LiquidGlassButtonStyle(systemSwells: true))
         .accessibilityLabel(title)
     }
 
@@ -1889,6 +1921,27 @@ struct PhoneScrubBar: View {
     }
 }
 
+/// Presses a system UIKit button (AirPlay's route picker, the Cast button)
+/// from SwiftUI, so it can sit inside a Liquid Glass button that swells on
+/// touch instead of swallowing the touch itself.
+@MainActor
+final class PhoneSystemButtonTrigger {
+    weak var view: UIView?
+
+    func fire() {
+        guard let view, let button = Self.firstButton(in: view) else { return }
+        button.sendActions(for: .touchUpInside)
+    }
+
+    private static func firstButton(in view: UIView) -> UIControl? {
+        if let button = view as? UIButton { return button }
+        for sub in view.subviews {
+            if let found = firstButton(in: sub) { return found }
+        }
+        return nil
+    }
+}
+
 /// The system AirPlay button, styled for the player chrome.
 private struct PhoneRoutePicker: UIViewRepresentable {
     let prioritizesVideo: Bool
@@ -1896,11 +1949,18 @@ private struct PhoneRoutePicker: UIViewRepresentable {
     var player: () -> AVPlayer? = { nil }
     /// Called as the list opens on a stream only its sound can follow.
     var onSoundOnly: () -> Void = {}
+    /// Lets a SwiftUI button drawn over the picker open it (see `PhoneSystemButtonTrigger`).
+    var trigger: PhoneSystemButtonTrigger? = nil
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeUIView(context: Context) -> AVRoutePickerView {
         let picker = AVRoutePickerView()
+        if let trigger {
+            // A glass button drawn over it takes the touch and presses it.
+            trigger.view = picker
+            picker.isUserInteractionEnabled = false
+        }
         picker.tintColor = .white
         picker.activeTintColor = .systemBlue
         picker.backgroundColor = .clear
@@ -2237,11 +2297,14 @@ private struct PhoneDuoTile<Content: View>: View {
         Button(action: action) {
             PhoneDuoTileBackground(prominent: prominent) {
                 content()
+                    .liquidGlassGlyph()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .contentShape(Rectangle())
             }
         }
-        .buttonStyle(PhoneDuoPressStyle())
+        // The tile's glass is the system's interactive glass, which swells
+        // and lenses under the finger; the style sinks the glyph with it.
+        .buttonStyle(LiquidGlassButtonStyle(systemSwells: true))
     }
 }
 
@@ -2324,12 +2387,46 @@ private struct PhoneDeckSheenLayer: View {
     }
 }
 
-private struct PhoneDuoPressStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(configuration.isPressed ? 0.96 : 1)
-            .opacity(configuration.isPressed ? 0.8 : 1)
-            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+/// The option pills' clear Liquid Glass capsule.
+private struct PhoneClearGlassCapsule: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content.glassEffect(.clear.interactive(), in: Capsule())
+        } else {
+            content
+                .background(.white.opacity(0.14), in: Capsule())
+                .liquidGlassPressSurface(Capsule())
+        }
+    }
+}
+
+/// A round Liquid Glass button face, as in Apple's own player: clear glass,
+/// which takes its colour from the picture and bends it like a lens, and
+/// which swells and magnifies further while touched. The glyph carries a
+/// faint shadow so it reads on bright scenes through glass this clear.
+private struct PhoneGlassCircle<Icon: View>: View {
+    let diameter: CGFloat
+    @ViewBuilder let icon: () -> Icon
+
+    var body: some View {
+        let circle = Circle()
+        if #available(iOS 26.0, *) {
+            icon()
+                .liquidGlassGlyph()
+                .foregroundStyle(.white)
+                .shadow(color: .black.opacity(0.35), radius: 3, x: 0, y: 1)
+                .frame(width: diameter, height: diameter)
+                .glassEffect(.clear.interactive(), in: circle)
+                .contentShape(circle)
+        } else {
+            icon()
+                .liquidGlassGlyph()
+                .foregroundStyle(.white)
+                .frame(width: diameter, height: diameter)
+                .background(.ultraThinMaterial, in: circle)
+                .liquidGlassPressSurface(circle)
+                .contentShape(circle)
+        }
     }
 }
 

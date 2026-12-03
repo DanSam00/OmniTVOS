@@ -261,9 +261,16 @@ extension PhoneCastController: @preconcurrency GCKRequestDelegate {
 
 /// Google's Cast button: picks a device, and shows connected state.
 struct PhoneCastButton: UIViewRepresentable {
+    /// Lets a SwiftUI button drawn over this one press it.
+    var trigger: PhoneSystemButtonTrigger? = nil
+
     func makeUIView(context: Context) -> GCKUICastButton {
         let button = GCKUICastButton(frame: CGRect(x: 0, y: 0, width: 24, height: 24))
         button.tintColor = .white
+        if let trigger {
+            trigger.view = button
+            button.isUserInteractionEnabled = false
+        }
         return button
     }
 

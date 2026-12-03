@@ -1026,8 +1026,12 @@ struct GlassSearchBar: ViewModifier {
 struct GlassChipBackground: ViewModifier {
     let filled: Bool
 
-    @ViewBuilder
     func body(content: Content) -> some View {
+        glassBody(content).liquidGlassPressSurface(Capsule())
+    }
+
+    @ViewBuilder
+    private func glassBody(_ content: Content) -> some View {
         if filled {
             content.background(Color.white, in: Capsule())
         } else if #available(tvOS 26.0, macOS 26.0, *) {

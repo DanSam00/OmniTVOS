@@ -44,6 +44,9 @@ struct PlayerControls: View {
     var onCast: () -> Void = {}
 
     @FocusState private var focusedControl: PlayerControlFocus?
+    /// The button a key just activated: the system reports no press for a
+    /// key, so the glass plays one (`liquidGlassPulse`).
+    @State private var glassPulse: PlayerControlFocus?
 
     /// Whether `key` draws as focused.
     private func isShownFocused(_ key: PlayerControlFocus) -> Bool {
@@ -421,6 +424,12 @@ struct PlayerControls: View {
             #if os(macOS)
             // Which control was pressed, for attributing a stall to it.
             MacDiagnostics.log("player.control \(focusKey)")
+            if NSApp.currentEvent?.type == .keyDown {
+                glassPulse = focusKey
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
+                    if glassPulse == focusKey { glassPulse = nil }
+                }
+            }
             #endif
             focusedControl = focusKey
             action()
@@ -442,10 +451,12 @@ struct PlayerControls: View {
                     icon()
                         .font(.system(size: iconSize, weight: .semibold))
                         .foregroundColor(isFocused ? .black : .white)
+                        .liquidGlassGlyph()
                 }
                 .frame(width: size, height: size)
                 .shadow(color: .black.opacity(0.82), radius: 14, x: 0, y: 7)
                 .contentShape(Circle())
+                .liquidGlassPulse(glassPulse == focusKey)
         }
         .buttonStyle(PosterCardButtonStyle())
         .nuvioFocusable()
@@ -810,18 +821,25 @@ struct SkipSegmentOverlay: View {
     }
 }
 
+/// The player's round buttons: clear Liquid Glass, as in Apple's player,
+/// tinted by the picture and bending it like a lens (regular glass came out
+/// a flat frosted grey over dark scenes).
 private struct PlayerGlassCircleButtonBackground: ViewModifier {
     let filled: Bool
 
-    @ViewBuilder
     func body(content: Content) -> some View {
+        glassBody(content).liquidGlassPressSurface(Circle())
+    }
+
+    @ViewBuilder
+    private func glassBody(_ content: Content) -> some View {
         #if os(macOS)
         // One view throughout, the white faded over the glass: swapping the
         // glass for a white circle tore the glass down and grew it back on
         // every move between buttons, which read as a wobble.
         Group {
             if #available(macOS 26.0, *) {
-                content.glassEffect(.regular, in: Circle())
+                content.glassEffect(.clear, in: Circle())
             } else {
                 content.background(.ultraThinMaterial, in: Circle())
             }
@@ -831,7 +849,7 @@ private struct PlayerGlassCircleButtonBackground: ViewModifier {
         if filled {
             content.background(Color.white, in: Circle())
         } else if #available(tvOS 26.0, macOS 26.0, *) {
-            content.glassEffect(.regular, in: Circle())
+            content.glassEffect(.clear, in: Circle())
         } else {
             content.background(.ultraThinMaterial, in: Circle())
         }

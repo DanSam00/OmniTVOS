@@ -533,23 +533,25 @@ extension View {
     /// `highlighted` renders the solid-white selected/focused state (pair it
     /// with black text); `prominent` brightens the resting state for the
     /// primary call-to-action.
-    @ViewBuilder
     func loginGlassCapsule(highlighted: Bool, prominent: Bool = false) -> some View {
-        if #available(tvOS 26.0, macOS 26.0, *) {
-            glassEffect(
-                highlighted
-                    ? Glass.regular.tint(.white.opacity(0.92))
-                    : prominent ? Glass.regular.tint(.white.opacity(0.75)) : Glass.regular,
-                in: Capsule()
-            )
-        } else {
-            background(
-                highlighted
-                    ? Color.white
-                    : Color.white.opacity(prominent ? 0.92 : 0.12)
-            )
-            .clipShape(Capsule())
+        Group {
+            if #available(tvOS 26.0, macOS 26.0, *) {
+                glassEffect(
+                    highlighted
+                        ? Glass.regular.tint(.white.opacity(0.92))
+                        : prominent ? Glass.regular.tint(.white.opacity(0.75)) : Glass.regular,
+                    in: Capsule()
+                )
+            } else {
+                background(
+                    highlighted
+                        ? Color.white
+                        : Color.white.opacity(prominent ? 0.92 : 0.12)
+                )
+                .clipShape(Capsule())
+            }
         }
+        .liquidGlassPressSurface(Capsule())
     }
 
     /// Liquid Glass panel behind the whole login card, with a material

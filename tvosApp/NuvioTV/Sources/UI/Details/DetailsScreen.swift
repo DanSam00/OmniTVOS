@@ -6873,8 +6873,12 @@ struct TvDetailsGlassBackground<S: InsettableShape>: ViewModifier {
     let filled: Bool
     let shape: S
 
-    @ViewBuilder
     func body(content: Content) -> some View {
+        glassBody(content).liquidGlassPressSurface(shape)
+    }
+
+    @ViewBuilder
+    private func glassBody(_ content: Content) -> some View {
         if filled {
             if #available(tvOS 26.0, macOS 26.0, *) {
                 content
@@ -6900,8 +6904,12 @@ private struct TvStreamGlass<S: InsettableShape>: ViewModifier {
     let shape: S
     let tint: Color
 
-    @ViewBuilder
     func body(content: Content) -> some View {
+        glassBody(content).liquidGlassPressSurface(shape)
+    }
+
+    @ViewBuilder
+    private func glassBody(_ content: Content) -> some View {
         if #available(tvOS 26.0, macOS 26.0, *) {
             content
                 .background(tint, in: shape)

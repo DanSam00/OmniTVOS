@@ -1034,7 +1034,9 @@ private struct PhoneEpisodeRow<Trailing: View>: View {
         // text holds up on bright backdrops.
         .padding(8)
         .frame(minHeight: 88)
-        .glassEffect(.regular.tint(.black.opacity(0.25)), in: .rect(cornerRadius: 10))
+        // Interactive: the card swells and lenses under the finger, as Liquid
+        // Glass buttons do.
+        .glassEffect(.regular.tint(.black.opacity(0.25)).interactive(), in: .rect(cornerRadius: 10))
         .environment(\.colorScheme, .dark)
         .contentShape(Rectangle())
     }

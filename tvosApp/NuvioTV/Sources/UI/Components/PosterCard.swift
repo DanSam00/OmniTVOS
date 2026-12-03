@@ -1400,8 +1400,12 @@ struct LiquidGlassSurface: ViewModifier {
         RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
     }
 
-    @ViewBuilder
     func body(content: Content) -> some View {
+        glassBody(content).liquidGlassPressSurface(shape)
+    }
+
+    @ViewBuilder
+    private func glassBody(_ content: Content) -> some View {
         #if os(tvOS) || os(iOS) || os(macOS)
         if #available(tvOS 26.0, macOS 26.0, *) {
             content
@@ -2348,15 +2352,178 @@ struct WatchedCheckmarkBadge: View {
 }
 
 /// Custom button style for poster cards
+/// The app's button style. A button whose label carries a glass surface
+/// (`liquidGlassPressSurface`) presses like Liquid Glass — it swells, lights
+/// and springs back — and every other button (a poster) gives slightly, as
+/// before.
 struct PosterCardButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
+        LiquidGlassAwareButtonBody(configuration: configuration, alwaysGlass: false, systemSwells: false)
+    }
+}
+
+// MARK: - Liquid Glass press
+
+/// How a glass button answers a press, the way Apple's Liquid Glass does: the
+/// glass swells a few points and catches the light while held, its glyph sinks
+/// and dims under it, and on release everything springs back with a little
+/// bounce. On iOS 26 the system's interactive glass also lenses the picture
+/// beneath; elsewhere the swell and the light stand in for it.
+enum LiquidGlassPress {
+    static let spring = Animation.spring(response: 0.34, dampingFraction: 0.58)
+    /// Points the glass grows by across its width, whatever its size: a 70pt
+    /// circle swells by about an eighth, a full-width row barely.
+    static let growth: CGFloat = 9
+}
+
+private struct LiquidGlassPressedKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+/// Set by the button styles while the button is held (or pulsed).
+private struct LiquidGlassSystemSwellsKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// True while the enclosing glass button is pressed.
+    var liquidGlassPressed: Bool {
+        get { self[LiquidGlassPressedKey.self] }
+        set { self[LiquidGlassPressedKey.self] = newValue }
+    }
+
+    /// The system's interactive glass already swells this button.
+    fileprivate var liquidGlassSystemSwells: Bool {
+        get { self[LiquidGlassSystemSwellsKey.self] }
+        set { self[LiquidGlassSystemSwellsKey.self] = newValue }
+    }
+}
+
+/// Raised by a glass surface inside a button's label, so the button presses
+/// as glass rather than as a poster.
+struct LiquidGlassButtonPreferenceKey: PreferenceKey {
+    static let defaultValue = false
+    static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
+}
+
+/// For buttons whose label is all glass but drawn by the system (the
+/// iPhone's interactive glass), or that use no shared glass modifier.
+struct LiquidGlassButtonStyle: ButtonStyle {
+    /// True where `.glassEffect(.regular.interactive())` already swells the
+    /// glass on touch (iOS 26): only the glyph and the light are added.
+    var systemSwells = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        LiquidGlassAwareButtonBody(configuration: configuration, alwaysGlass: true, systemSwells: systemSwells)
+    }
+}
+
+private struct LiquidGlassAwareButtonBody: View {
+    let configuration: ButtonStyleConfiguration
+    let alwaysGlass: Bool
+    let systemSwells: Bool
+    @State private var labelIsGlass = false
+
+    private var isGlass: Bool { alwaysGlass || labelIsGlass }
+
+    var body: some View {
         configuration.label
-            #if os(tvOS)
-            .scaleEffect(configuration.isPressed ? 0.985 : 1.0)
-            #else
-            .scaleEffect(configuration.isPressed ? 0.95 : 1.0)
-            #endif
-            .animation(.easeInOut(duration: 0.2), value: configuration.isPressed)
+            .environment(\.liquidGlassPressed, configuration.isPressed)
+            .environment(\.liquidGlassSystemSwells, systemSwells)
+            .onPreferenceChange(LiquidGlassButtonPreferenceKey.self) { labelIsGlass = $0 }
+            .scaleEffect(isGlass ? 1 : (configuration.isPressed ? Self.posterPress : 1))
+            .animation(
+                isGlass ? LiquidGlassPress.spring : .easeInOut(duration: 0.2),
+                value: configuration.isPressed
+            )
+    }
+
+    #if os(tvOS)
+    private static let posterPress: CGFloat = 0.985
+    #else
+    private static let posterPress: CGFloat = 0.95
+    #endif
+}
+
+extension View {
+    /// Marks this view as a glass button's surface in `shape`: while the button
+    /// is pressed it swells and catches the light. No effect outside a button.
+    func liquidGlassPressSurface<S: Shape>(_ shape: S) -> some View {
+        modifier(LiquidGlassPressSurface(shape: shape))
+    }
+
+    /// A glass button's glyph: sinks and dims while the button is pressed.
+    func liquidGlassGlyph() -> some View {
+        modifier(LiquidGlassGlyph())
+    }
+
+    /// Plays the press once more (a key or remote activation, which the
+    /// system does not report as a press), on top of a real press.
+    func liquidGlassPulse(_ active: Bool) -> some View {
+        modifier(LiquidGlassPulseModifier(active: active))
+    }
+}
+
+private struct LiquidGlassPressSurface<S: Shape>: ViewModifier {
+    let shape: S
+    @Environment(\.liquidGlassPressed) private var pressed
+    @Environment(\.liquidGlassSystemSwells) private var systemSwells
+
+    func body(content: Content) -> some View {
+        content
+            .overlay {
+                // The light the glass catches as it is pushed.
+                shape
+                    .fill(
+                        RadialGradient(
+                            colors: [Color.white.opacity(0.28), Color.white.opacity(0.06), .clear],
+                            center: UnitPoint(x: 0.5, y: 0.3),
+                            startRadius: 0,
+                            endRadius: 120
+                        )
+                    )
+                    .opacity(pressed ? 1 : 0)
+                    .allowsHitTesting(false)
+            }
+            .modifier(LiquidGlassSwell(pressed: pressed && !systemSwells))
+            .animation(LiquidGlassPress.spring, value: pressed)
+            .preference(key: LiquidGlassButtonPreferenceKey.self, value: true)
+    }
+}
+
+private struct LiquidGlassSwell: ViewModifier {
+    let pressed: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(iOS 17.0, tvOS 17.0, macOS 14.0, *) {
+            let pressed = pressed
+            content.visualEffect { view, proxy in
+                view.scaleEffect(pressed ? 1 + LiquidGlassPress.growth / max(proxy.size.width, 1) : 1)
+            }
+        } else {
+            content.scaleEffect(pressed ? 1.06 : 1)
+        }
+    }
+}
+
+private struct LiquidGlassGlyph: ViewModifier {
+    @Environment(\.liquidGlassPressed) private var pressed
+
+    func body(content: Content) -> some View {
+        content
+            .scaleEffect(pressed ? 0.8 : 1)
+            .opacity(pressed ? 0.4 : 1)
+            .animation(LiquidGlassPress.spring, value: pressed)
+    }
+}
+
+private struct LiquidGlassPulseModifier: ViewModifier {
+    let active: Bool
+    @Environment(\.liquidGlassPressed) private var pressed
+
+    func body(content: Content) -> some View {
+        content.environment(\.liquidGlassPressed, pressed || active)
     }
 }
 
