@@ -194,8 +194,11 @@ struct PhoneCalendarView: View {
                 Color.clear
                     .frame(width: 124, height: 70)
                     .overlay {
+                        // Match and race art in the widget's shape: it fills
+                        // the small thumbnail edge to edge.
                         PhoneArtwork(
-                            url: entry.imageUrl ?? entry.backdropUrl ?? entry.posterUrl,
+                            url: FixtureArtwork.reshaped(entry.imageUrl ?? entry.backdropUrl ?? entry.posterUrl,
+                                                         to: .card),
                             fallbacks: [entry.backdropUrl, entry.posterUrl]
                         )
                     }
