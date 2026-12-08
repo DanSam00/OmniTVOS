@@ -503,6 +503,12 @@ struct PhoneHomeView: View {
             let newIndex = old.indices.contains(oldIndex) ? ids.firstIndex(of: old[oldIndex]) ?? 0 : 0
             heroPage = ids.count > 1 ? newIndex + 1 : 0
         }
+        .onChange(of: pageWidth) { _, _ in
+            // The rebuilt carousel starts on `heroPage`; the art follows it,
+            // not a half-way position left from before the change.
+            heroParallax.isPaging = false
+            heroParallax.position = CGFloat(heroPage)
+        }
         .onChange(of: heroPage, initial: true) { _, page in
             heroParallax.page = page
             let count = heroSlides.count
@@ -531,12 +537,13 @@ struct PhoneHomeView: View {
         }
     }
 
-    /// The wide hero layout and art: in landscape, and also whenever the
-    /// screen is too wide for the 2:3 poster to fit its height (the iPhone
-    /// Duo's near-square screen).
+    /// The wide hero layout and art when the page is wider than tall. A
+    /// stricter test (wide unless the whole 2:3 poster fits the height) gave
+    /// the iPhone Duo's upright screens, closed (466x678) and open
+    /// (669x951), the landscape backdrop; the poster suits them.
     private var isLandscape: Bool {
         guard pageWidth > 0, pageHeight > 0 else { return verticalSizeClass == .compact }
-        return pageWidth * 1.5 > pageHeight
+        return pageWidth > pageHeight
     }
 
     /// Scroll distance over which the hero art fades out.
@@ -708,7 +715,10 @@ struct PhoneHomeView: View {
         // A new slide list builds a new carousel: an existing one kept
         // showing the slide it had while its page number now named another,
         // so the art behind belonged to a different title.
-        .id(slides.map(\.id))
+        // So does a new page width (the iPhone Duo folded or unfolded): the
+        // old one stayed at the old page's offset, now part-way between two
+        // pages, so one title's text sat over the next one's art.
+        .id(slides.map(\.id) + ["width:\(Int(pageWidth))"])
         .scrollIndicators(.hidden)
         .scrollPosition(id: Binding(get: { Optional(heroPage) }, set: { if let page = $0 { heroPage = page } }))
         .onScrollGeometryChange(for: CGFloat.self) { geometry in

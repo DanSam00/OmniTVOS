@@ -817,13 +817,120 @@ enum FixtureTime {
     /// UTC clock time ("2:00 AM", 1 pm in Sydney) with the exact start in
     /// `released`; that is restated in Highfly's local form ("25 Oct 2026 ·
     /// 1:00 PM"), which every screen already reads. Anything else is kept.
-    static func localised(releaseInfo: String?, released: String?) -> String? {
+    ///
+    /// `sourceZone` is the zone the add-on writes unmarked times in, when its
+    /// configuration names one (`addonZone(for:)`): those are restated in the
+    /// viewer's own time, which is what unmarked text means everywhere else.
+    static func localised(releaseInfo: String?, released: String?, sourceZone: TimeZone? = nil) -> String? {
+        if let sourceZone, let info = releaseInfo?.trimmingCharacters(in: .whitespacesAndNewlines),
+           info.range(of: "UTC", options: .caseInsensitive) == nil {
+            let formatters = zoneFormatters(for: sourceZone)
+            for (index, formatter) in formatters.enumerated() {
+                if let start = formatter.date(from: info) { return localFormatters[index].string(from: start) }
+            }
+        }
         guard let info = releaseInfo?.trimmingCharacters(in: .whitespacesAndNewlines),
               clockFormatters.contains(where: { $0.date(from: info) != nil }),
               let released,
               let start = timestampFormatters.lazy.compactMap({ $0.date(from: released) }).first
         else { return releaseInfo }
         return localFormatters[1].string(from: start)
+    }
+
+    /// A description from the same add-on: any line that is just a kick-off
+    /// time in `sourceZone` ("08 Dec 2026 · 11:15") restated in local time.
+    static func localisedLines(_ text: String?, sourceZone: TimeZone?) -> String? {
+        guard let text, let sourceZone else { return text }
+        let formatters = zoneFormatters(for: sourceZone)
+        return text.components(separatedBy: "\n").map { line -> String in
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            guard !trimmed.isEmpty, trimmed.range(of: "UTC", options: .caseInsensitive) == nil else { return line }
+            for (index, formatter) in formatters.enumerated() {
+                if let start = formatter.date(from: trimmed) { return localFormatters[index].string(from: start) }
+            }
+            return line
+        }.joined(separator: "\n")
+    }
+
+    private static let zoneLock = NSLock()
+    nonisolated(unsafe) private static var zoneFormatterCache: [Int: [DateFormatter]] = [:]
+
+    /// `timeFormats` read in another zone, made once per offset.
+    private static func zoneFormatters(for zone: TimeZone) -> [DateFormatter] {
+        let key = zone.secondsFromGMT()
+        zoneLock.lock()
+        defer { zoneLock.unlock() }
+        if let cached = zoneFormatterCache[key], cached.first?.timeZone == zone { return cached }
+        let made = timeFormats.map { format -> DateFormatter in
+            let formatter = Self.formatter(format, utc: false)
+            formatter.timeZone = zone
+            return formatter
+        }
+        zoneFormatterCache[key] = made
+        return made
+    }
+
+    /// The zone an add-on writes its unmarked kick-off times in, from the
+    /// configuration in its address: a path segment holding JSON (plain or
+    /// base64url) with a `timezone`/`timeZone`/`tz` key, or such a query item.
+    /// One sports add-on configured "AEST" sends Brisbane time all year, an
+    /// hour behind Sydney in summer, with nothing in the text to say so.
+    static func addonZone(for url: URL?) -> TimeZone? {
+        guard let url, let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+        let keys = ["timezone", "timeZone", "tz"]
+        if let value = components.queryItems?.first(where: { keys.contains($0.name) })?.value, let zone = zone(named: value) {
+            return zone
+        }
+        for segment in url.pathComponents where segment.count > 8 {
+            let text = segment.removingPercentEncoding ?? segment
+            var candidates = [text]
+            let padded = text.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+                + String(repeating: "=", count: (4 - text.count % 4) % 4)
+            if let data = Data(base64Encoded: padded), let decoded = String(data: data, encoding: .utf8) {
+                candidates.append(decoded)
+            }
+            for candidate in candidates {
+                guard let data = candidate.data(using: .utf8),
+                      let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { continue }
+                for key in keys {
+                    if let value = object[key] as? String, let zone = zone(named: value) { return zone }
+                }
+            }
+        }
+        return nil
+    }
+
+    /// A zone by IANA name ("Australia/Sydney", with its daylight saving), or
+    /// by abbreviation or offset as a fixed offset: "AEST" means +10 all
+    /// year, as the add-on that uses it means it.
+    static func zone(named raw: String) -> TimeZone? {
+        let name = raw.trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty else { return nil }
+        if name.contains("/"), let zone = TimeZone(identifier: name) { return zone }
+        let fixed: [String: Double] = [
+            "UTC": 0, "GMT": 0, "Z": 0, "WET": 0, "BST": 1, "CET": 1, "WEST": 1, "CEST": 2, "EET": 2, "SAST": 2,
+            "EEST": 3, "MSK": 3, "GST": 4, "PKT": 5, "IST": 5.5, "ICT": 7, "WIB": 7, "SGT": 8, "HKT": 8,
+            "AWST": 8, "PHT": 8, "JST": 9, "KST": 9, "ACST": 9.5, "ACDT": 10.5, "AEST": 10, "AEDT": 11,
+            "NZST": 12, "NZDT": 13, "BRT": -3, "ART": -3, "EST": -5, "EDT": -4, "CST": -6, "CDT": -5,
+            "MST": -7, "MDT": -6, "PST": -8, "PDT": -7, "AKST": -9, "AKDT": -8, "HST": -10,
+        ]
+        if let hours = fixed[name.uppercased()] { return TimeZone(secondsFromGMT: Int(hours * 3600)) }
+        if let match = name.range(of: #"^(?i:UTC|GMT)?\s*([+-])(\d{1,2})(?::?(\d{2}))?$"#, options: .regularExpression) {
+            let body = String(name[match]).uppercased()
+                .replacingOccurrences(of: "UTC", with: "").replacingOccurrences(of: "GMT", with: "")
+                .trimmingCharacters(in: .whitespaces)
+            let sign = body.hasPrefix("-") ? -1 : 1
+            let digits = body.dropFirst().split(separator: ":")
+            var hours = 0, minutes = 0
+            if digits.count == 2 {
+                hours = Int(digits[0]) ?? 0; minutes = Int(digits[1]) ?? 0
+            } else if let only = digits.first {
+                if only.count > 2 { hours = Int(only.prefix(only.count - 2)) ?? 0; minutes = Int(only.suffix(2)) ?? 0 }
+                else { hours = Int(only) ?? 0 }
+            }
+            return TimeZone(secondsFromGMT: sign * (hours * 3600 + minutes * 60))
+        }
+        return TimeZone(identifier: name)
     }
 
     static func parse(_ text: String, allowDateOnly: Bool = false) -> Date? {

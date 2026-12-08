@@ -574,7 +574,8 @@ final class CinemetaCatalogRepository: CatalogRepository {
                     let response: CinemetaCatalogResponse = try await fetch(
                         url
                     )
-                    let items = response.metas.map { $0.toMeta(fallbackType: catalog.type) }
+                    let zone = FixtureTime.addonZone(for: url)
+                    let items = response.metas.map { $0.toMeta(fallbackType: catalog.type, sourceZone: zone) }
                     AdultContent.shared.note(items, base: base, type: catalog.type, catalogId: catalog.id)
                     guard !items.isEmpty else { return nil }
                     cacheMetadata(items)
@@ -828,7 +829,8 @@ final class CinemetaCatalogRepository: CatalogRepository {
                 do {
                     let response: CinemetaMetaResponse = try await fetch(metaURL)
                     let meta = await TmdbDetailsService.localizedMetadata(
-                        for: response.meta.toMeta(fallbackType: candidateType)
+                        for: response.meta.toMeta(fallbackType: candidateType,
+                                                  sourceZone: FixtureTime.addonZone(for: metaURL))
                     )
                     // Cache under the requested id too in case the addon
                     // canonicalizes to a different id space.
@@ -1600,7 +1602,8 @@ final class CinemetaCatalogRepository: CatalogRepository {
                     genre: source.genre
                 )
                 let response: CinemetaCatalogResponse = try await fetch(url)
-                for meta in response.metas.map({ $0.toMeta(fallbackType: source.type) }) {
+                let zone = FixtureTime.addonZone(for: url)
+                for meta in response.metas.map({ $0.toMeta(fallbackType: source.type, sourceZone: zone) }) {
                     guard items.count < limit else { break }
                     guard seen.insert(meta.id).inserted else { continue }
                     cacheCatalogMetadata(meta)
@@ -1731,7 +1734,8 @@ final class CinemetaCatalogRepository: CatalogRepository {
             genre: genre
         )
         let response: CinemetaCatalogResponse = try await fetch(url)
-        let metas = response.metas.map { $0.toMeta(fallbackType: type) }
+        let zone = FixtureTime.addonZone(for: url)
+        let metas = response.metas.map { $0.toMeta(fallbackType: type, sourceZone: zone) }
         AdultContent.shared.note(metas, base: sourceBaseURL ?? baseURL, type: type, catalogId: catalogId)
         return metas
     }
@@ -2017,11 +2021,15 @@ struct CinemetaMeta: Decodable {
 
     /// A match gets the app's own art (`FixtureArtwork`) in place of the
     /// add-on's single small picture.
-    func toMeta(fallbackType: String) -> NuvioMeta {
+    /// `sourceZone`: the zone the add-on writes unmarked kick-off times in
+    /// (`FixtureTime.addonZone(for:)`), so they show in the viewer's time.
+    func toMeta(fallbackType: String, sourceZone: TimeZone? = nil) -> NuvioMeta {
         FixtureArtwork.decorated(NuvioMeta(
             id: id,
             name: name,
-            description: Self.description(description, withoutRepeating: name),
+            description: FixtureTime.localisedLines(
+                Self.description(description, withoutRepeating: name), sourceZone: sourceZone
+            ),
             posterUrl: poster,
             backgroundUrl: background,
             logoUrl: logo,
@@ -2031,7 +2039,7 @@ struct CinemetaMeta: Decodable {
             year: parsedYear,
             genres: genres ?? genre,
             rating: parsedImdbRating,
-            releaseInfo: FixtureTime.localised(releaseInfo: releaseInfo, released: released) ?? year,
+            releaseInfo: FixtureTime.localised(releaseInfo: releaseInfo, released: released, sourceZone: sourceZone) ?? year,
             runtime: runtime,
             cast: cast?.values,
             director: director?.values,

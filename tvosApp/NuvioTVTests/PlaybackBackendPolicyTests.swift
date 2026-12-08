@@ -3266,3 +3266,90 @@ final class TitleBackdropNameTests: XCTestCase {
         XCTAssertEqual(TitleBackdrops.key("Alita: Battle Angel"), "alita battle angel")
     }
 }
+
+/// An add-on configured with a time zone writes unmarked kick-off times in
+/// it; they must come out in the viewer's own time.
+final class AddonTimeZoneTests: XCTestCase {
+    func testAbbreviationsAreFixedOffsets() {
+        XCTAssertEqual(FixtureTime.zone(named: "AEST")?.secondsFromGMT(), 10 * 3600)
+        XCTAssertEqual(FixtureTime.zone(named: "ACST")?.secondsFromGMT(), 9 * 3600 + 1800)
+        XCTAssertEqual(FixtureTime.zone(named: "UTC+11")?.secondsFromGMT(), 11 * 3600)
+        XCTAssertEqual(FixtureTime.zone(named: "-05:00")?.secondsFromGMT(), -5 * 3600)
+        XCTAssertEqual(FixtureTime.zone(named: "Australia/Sydney")?.identifier, "Australia/Sydney")
+        XCTAssertNil(FixtureTime.zone(named: ""))
+    }
+
+    func testZoneIsReadFromTheAddonConfiguration() throws {
+        let config = try JSONSerialization.data(withJSONObject: ["includeSports": "all", "timezone": "AEST"])
+        let encoded = config.base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+        let base64URL = URL(string: "https://addon.example/abc/\(encoded)/catalog/sport/x.json")
+        XCTAssertEqual(FixtureTime.addonZone(for: base64URL)?.secondsFromGMT(), 10 * 3600)
+        let plain = String(data: config, encoding: .utf8)!
+            .addingPercentEncoding(withAllowedCharacters: .urlPathAllowed)!
+        XCTAssertEqual(FixtureTime.addonZone(for: URL(string: "https://addon.example/\(plain)/manifest.json"))?
+            .secondsFromGMT(), 10 * 3600)
+        XCTAssertEqual(FixtureTime.addonZone(for: URL(string: "https://addon.example/catalog.json?tz=Europe/London"))?
+            .identifier, "Europe/London")
+        XCTAssertNil(FixtureTime.addonZone(for: URL(string: "https://addon.example/catalog/sport/x.json")))
+    }
+
+    func testUnmarkedTimesAreRestatedInLocalTime() {
+        // 11:15 at +10 is 01:15 UTC.
+        let start = Date(timeIntervalSince1970: 1_796_692_500)
+        let local = DateFormatter()
+        local.locale = Locale(identifier: "en_US_POSIX")
+        local.timeZone = .current
+        local.dateFormat = "dd MMM yyyy · HH:mm"
+        let aest = TimeZone(secondsFromGMT: 10 * 3600)
+        XCTAssertEqual(FixtureTime.localised(releaseInfo: "08 Dec 2026 · 11:15", released: nil, sourceZone: aest),
+                       local.string(from: start))
+        // Marked UTC, or no zone known: left alone.
+        XCTAssertEqual(FixtureTime.localised(releaseInfo: "08 Dec 2026 · 01:15 UTC", released: nil, sourceZone: aest),
+                       "08 Dec 2026 · 01:15 UTC")
+        XCTAssertEqual(FixtureTime.localised(releaseInfo: "08 Dec 2026 · 11:15", released: nil), "08 Dec 2026 · 11:15")
+    }
+}
+
+extension AddonTimeZoneTests {
+    func testDescriptionTimeLinesAreRestated() {
+        let start = Date(timeIntervalSince1970: 1_796_692_500)
+        let local = DateFormatter()
+        local.locale = Locale(identifier: "en_US_POSIX")
+        local.timeZone = .current
+        local.dateFormat = "dd MMM yyyy · HH:mm"
+        let aest = TimeZone(secondsFromGMT: 10 * 3600)
+        XCTAssertEqual(FixtureTime.localisedLines("Kick-off\n08 Dec 2026 · 11:15", sourceZone: aest),
+                       "Kick-off\n" + local.string(from: start))
+        XCTAssertEqual(FixtureTime.localisedLines("08 Dec 2026 · 01:15 UTC", sourceZone: aest), "08 Dec 2026 · 01:15 UTC")
+        XCTAssertEqual(FixtureTime.localisedLines("08 Dec 2026 · 11:15", sourceZone: nil), "08 Dec 2026 · 11:15")
+    }
+}
+
+/// A sports add-on's notices ("Scheduled · 9 sources", "Please reinstall the
+/// addon") point at its home page; never played on the viewer's behalf.
+final class PlaceholderStreamTests: XCTestCase {
+    private func stream(_ url: String, _ name: String = "CDN 1", _ description: String? = nil) -> NuvioStream {
+        NuvioStream(url: url, name: name, description: description, addonName: "Sports")
+    }
+
+    func testHomePageAndNoticesArePlaceholders() {
+        XCTAssertTrue(SmartPlaybackSelector.isPaywallPlaceholderStream(stream("https://sports.example.to", "Scheduled · 9 sources")))
+        XCTAssertTrue(SmartPlaybackSelector.isPaywallPlaceholderStream(stream("https://sports.example.to/")))
+        XCTAssertTrue(SmartPlaybackSelector.isPaywallPlaceholderStream(
+            stream("https://sports.example.to/x/y.m3u8", "Please reinstall the addon")))
+        XCTAssertFalse(SmartPlaybackSelector.isPaywallPlaceholderStream(stream("https://cdn.example.to/live/index.m3u8")))
+        XCTAssertFalse(SmartPlaybackSelector.isPaywallPlaceholderStream(stream("https://cdn.example.to/?token=abc")))
+        XCTAssertFalse(SmartPlaybackSelector.isPaywallPlaceholderStream(stream("http://203.0.113.5:8080/user/pass/1234")))
+    }
+
+    func testAutomaticPicksSkipPlaceholdersEvenWhenAlone() {
+        let notice = stream("https://sports.example.to", "Scheduled · 9 sources")
+        XCTAssertTrue(SmartPlaybackSelector.playableStreams(from: [notice]).isEmpty)
+        // The list the viewer opens still shows it, to explain itself.
+        XCTAssertEqual(SmartPlaybackSelector.playableStreams(from: [notice], applyQualityFloor: false).count, 1)
+        let real = stream("https://cdn.example.to/live/index.m3u8", "CDN 1 1080p")
+        XCTAssertEqual(SmartPlaybackSelector.playableStreams(from: [notice, real]).map(\.url), [real.url])
+    }
+}

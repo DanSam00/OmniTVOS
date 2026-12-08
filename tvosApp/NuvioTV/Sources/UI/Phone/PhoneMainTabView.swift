@@ -26,6 +26,10 @@ struct PhoneMainTabView: View {
     @StateObject private var homeLoader = PhoneHomeLoader()
     @ObservedObject private var tabBar = PhoneTabBarState.shared
     @ObservedObject private var iptv = IPTVAvailability.shared
+    /// Home's safe area on screen, for the profile button's spot: the
+    /// iPhone Duo's two landscape turns are the same size, with its camera
+    /// column on opposite sides.
+    @State private var homeSafeFrame: CGRect = .zero
     @State private var selection: TVTab = .home
     /// Tabs opened so far. A page is built the first time it is chosen and
     /// then kept, hidden, so it holds its place as the system tabs did.
@@ -186,23 +190,33 @@ struct PhoneMainTabView: View {
                         onStartOver: onStartOver,
                         onRemoveContinueWatching: onRemoveContinueWatching
                     )
-                    // Who's watching, as Settings has it; out of the way
-                    // once the page is scrolled down.
-                    Button(action: onSwitchProfile) {
-                        ProfileAvatarView(
-                            avatarId: activeProfile?.avatarId ?? ProfileAvatarCatalog.defaultId,
-                            size: 36,
-                            profileId: activeProfile?.id
-                        )
-                        .padding(3)
-                        .background(.ultraThinMaterial, in: Circle())
+                }
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { homeSafeFrame = $0 }
+                // Who's watching, as Settings has it; out of the way once the
+                // page is scrolled down. Placed in screen coordinates: on the
+                // iPhone Duo it sits under the system's time and Wi-Fi, which
+                // live outside the safe area (see `PhoneProfileSpot`).
+                .overlay {
+                    GeometryReader { proxy in
+                        Button(action: onSwitchProfile) {
+                            ProfileAvatarView(
+                                avatarId: activeProfile?.avatarId ?? ProfileAvatarCatalog.defaultId,
+                                size: PhoneProfileSpot.avatarSize,
+                                profileId: activeProfile?.id
+                            )
+                            .padding(PhoneProfileSpot.ring)
+                            .background(.ultraThinMaterial, in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Switch Profile")
+                        .position(PhoneProfileSpot.centre(
+                            in: proxy.size,
+                            insets: PhoneProfileSpot.insets(of: homeSafeFrame, in: proxy.size)
+                        ))
+                        .opacity(tabBar.isCollapsed ? 0 : 1)
+                        .animation(.easeInOut(duration: 0.2), value: tabBar.isCollapsed)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Switch Profile")
-                    .padding(.trailing, 16)
-                    .padding(.top, 4)
-                    .opacity(tabBar.isCollapsed ? 0 : 1)
-                    .animation(.easeInOut(duration: 0.2), value: tabBar.isCollapsed)
+                    .ignoresSafeArea()
                 }
             }
         case .search:
@@ -1037,4 +1051,67 @@ enum PhoneDevice {
         }
         return duoModels.contains(model)
     }()
+}
+
+/// Where Home's profile button goes, in screen coordinates.
+///
+/// The iPhone Duo draws the time and Wi-Fi in its camera column (an 84pt safe
+/// area down one side; the outer screen's camera sits in the same pill), or,
+/// open in portrait, in a pill at the top right. The button goes centred under
+/// them, measured from the simulator in every fold and orientation (UIKit's
+/// status bar frame is a 2pt strip there). Anything else: the top right, as on
+/// any iPhone.
+enum PhoneProfileSpot {
+    static let avatarSize: CGFloat = 36
+    static let ring: CGFloat = 3
+    private static var radius: CGFloat { avatarSize / 2 + ring }
+    private static let gap: CGFloat = 10
+    /// The column's status items sit 36pt in from its inner edge, a few
+    /// points towards the screen from its middle.
+    private static let columnInset: CGFloat = 36
+
+    /// The screen's safe-area insets from where the safe area sits on it (a
+    /// proxy that ignores the safe area reports none).
+    static func insets(of safeFrame: CGRect, in size: CGSize) -> EdgeInsets {
+        guard safeFrame.width > 0 else { return EdgeInsets() }
+        return EdgeInsets(
+            top: max(0, safeFrame.minY),
+            leading: max(0, safeFrame.minX),
+            bottom: max(0, size.height - safeFrame.maxY),
+            trailing: max(0, size.width - safeFrame.maxX)
+        )
+    }
+
+    static func centre(in size: CGSize, insets: EdgeInsets) -> CGPoint {
+        let column: CGFloat = 60
+        let leftColumn = insets.leading >= column && insets.trailing < column
+        let rightColumn = insets.trailing >= column && insets.leading < column
+        // The Duo's outer screen is 466pt across; its inner one 669pt.
+        let outerScreen = min(size.width, size.height) < 560
+        if rightColumn {
+            let x = size.width - insets.trailing + columnInset
+            if size.height > size.width {
+                // Closed, upright: camera, time and Wi-Fi down to ~157pt.
+                return CGPoint(x: x, y: 157 + gap + radius)
+            }
+            if !outerScreen {
+                // Open, on its side: time and Wi-Fi down to ~104pt.
+                return CGPoint(x: x, y: 104 + gap + radius)
+            }
+            // Closed on its side, camera at the bottom: no time or Wi-Fi
+            // shown, so the top of the column.
+            return CGPoint(x: x, y: 16 + radius)
+        }
+        if leftColumn {
+            // Closed on its side, camera at the top left (to ~66pt): under it.
+            return CGPoint(x: insets.leading - columnInset, y: 66 + gap + radius)
+        }
+        if insets.top >= 75, size.width >= 600 {
+            // Open, upright: under the Wi-Fi icon at the right end of the
+            // pill at the top right (icon centred 48pt in; pill to ~75pt),
+            // so it lines up on the right as it does in the column.
+            return CGPoint(x: size.width - 48, y: 75 + gap + radius)
+        }
+        return CGPoint(x: size.width - insets.trailing - 16 - radius, y: insets.top + 4 + radius)
+    }
 }

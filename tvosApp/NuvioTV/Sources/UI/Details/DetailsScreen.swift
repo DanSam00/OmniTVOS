@@ -72,6 +72,8 @@ struct DetailsScreen: View {
     /// True while a torrent stream is being resolved through the debrid provider,
     /// so the picker can keep its spinner up instead of appearing to hang.
     @State private var isResolvingDebrid = false
+    /// A placeholder chosen from the sources: the add-on's own words.
+    @State private var placeholderNotice: (title: String, message: String)?
 
     init(
         id: String,
@@ -264,6 +266,17 @@ struct DetailsScreen: View {
             #endif
         }
         .animation(.easeInOut(duration: 0.18), value: isStreamPickerPresented)
+        // A placeholder picked from the sources ("Scheduled · 9 sources",
+        // "Please reinstall the addon") says what it is instead of failing in
+        // the player as "[mpv] unrecognized file format".
+        .alert(
+            placeholderNotice?.title ?? "",
+            isPresented: Binding(get: { placeholderNotice != nil }, set: { if !$0 { placeholderNotice = nil } })
+        ) {
+            Button(L10n.string("action_ok", fallback: "OK"), role: .cancel) { placeholderNotice = nil }
+        } message: {
+            Text(placeholderNotice?.message ?? "")
+        }
         #if os(tvOS) || os(iOS)
         // Present sources in an isolated full-screen focus hierarchy. Keeping
         // this overlay inside the details screen's vertical ScrollView ancestry
@@ -655,6 +668,17 @@ struct DetailsScreen: View {
     /// streams are resolved through the configured debrid provider first, keeping
     /// the picker's spinner up until a link comes back (or the attempt fails).
     private func playStream(_ stream: NuvioStream, meta: NuvioMeta, player: ExternalPlayer? = nil) {
+        if SmartPlaybackSelector.isPaywallPlaceholderStream(stream) {
+            // Not a link: an add-on's notice. Say it, and stay on the list.
+            isPreparingPlayback = false
+            let title = stream.name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            placeholderNotice = (
+                title: title.isEmpty ? L10n.string("stream_placeholder_title", fallback: "Not a playable source") : title,
+                message: stream.description?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    ?? L10n.string("stream_placeholder_message", fallback: "This add-on listed a notice, not a stream.")
+            )
+            return
+        }
         LastStreamQualityStore.save(metaId: meta.id, stream: stream)
         PlaybackStartupBenchmark.shared.markSourcePicked(stream: stream)
         if let url = stream.url, !url.isEmpty {
@@ -2041,8 +2065,12 @@ enum SmartPlaybackSelector {
         let compatible = playable.filter { isPlatformPlaybackCompatible($0.stream) }
         var candidates = compatible.filter { !isPromotionalStream($0.stream) }
         if candidates.isEmpty { candidates = compatible }
-        let realLinks = candidates.filter { !isPaywallPlaceholderStream($0.stream) }
-        if !realLinks.isEmpty { candidates = realLinks }
+        // Picked on the viewer's behalf: never a placeholder, even when it
+        // is all there is. Nothing left sends them to the source list, where
+        // the add-on's own words ("Scheduled · 9 sources", "Please reinstall
+        // the addon") explain it; played, it failed as "[mpv] unrecognized
+        // file format".
+        candidates = candidates.filter { !isPaywallPlaceholderStream($0.stream) }
         if cachedOnly {
             candidates = candidates.filter { $0.stream.isLikelyCached }
         }
@@ -2201,7 +2229,8 @@ enum SmartPlaybackSelector {
         // Prefer real links. Only fall back to placeholders when nothing else
         // exists, so the list explains itself instead of going blank.
         let withoutPaywalls = result.filter { !isPaywallPlaceholderStream($0) }
-        if !withoutPaywalls.isEmpty { result = withoutPaywalls }
+        // Choosing for the viewer (the quality floor's paths): never one.
+        if !withoutPaywalls.isEmpty || applyQualityFloor { result = withoutPaywalls }
         if cachedOnly {
             result = result.filter(\.isLikelyCached)
         }
@@ -2378,11 +2407,24 @@ enum SmartPlaybackSelector {
             || lowered.contains("upgrade to") {
             return true
         }
+        // An add-on telling the viewer to act, not a link.
+        if lowered.contains("reinstall the addon") || lowered.contains("reinstall the add-on")
+            || lowered.contains("please reinstall") {
+            return true
+        }
         // A placeholder host is never a media origin.
-        guard let raw = stream.url,
-              let host = URL(string: raw)?.host?.lowercased() else { return false }
+        guard let raw = stream.url?.trimmingCharacters(in: .whitespacesAndNewlines),
+              let components = URLComponents(string: raw),
+              let host = components.host?.lowercased() else { return false }
         let placeholderHosts = ["google.com", "www.google.com", "example.com", "www.example.com"]
-        return placeholderHosts.contains(host)
+        if placeholderHosts.contains(host) { return true }
+        // Nor is a site's home page: a web address with no path and no query
+        // (Highfly's "Scheduled · 9 sources" and "Please reinstall the addon"
+        // both point at https://sports.highfly.to).
+        let scheme = components.scheme?.lowercased() ?? ""
+        let path = components.percentEncodedPath
+        return ["http", "https"].contains(scheme) && (path.isEmpty || path == "/")
+            && (components.percentEncodedQuery ?? "").isEmpty
     }
 
     static func isPromotionalStream(_ stream: NuvioStream) -> Bool {
