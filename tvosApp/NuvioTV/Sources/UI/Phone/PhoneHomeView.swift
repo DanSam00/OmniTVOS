@@ -1402,98 +1402,16 @@ struct PhoneCollectionFolderView: View {
         return rows.indices.contains(index) ? rows[index].items : []
     }
 
-    // MARK: Football competitions
+    // MARK: Football competitions (FootballCompetitions)
 
-    /// Competitions under one name however a listing spells them, longest
-    /// first so "AFC Champions League" wins over "Champions League".
-    private static let knownCompetitions: [(phrase: String, name: String)] = [
-        ("afc champions league", "AFC Champions League"), ("uefa champions league", "Champions League"),
-        ("champions league", "Champions League"), ("europa conference league", "Conference League"),
-        ("conference league", "Conference League"), ("europa league", "Europa League"),
-        ("english premier league", "Premier League"), ("premier league", "Premier League"),
-        ("scottish premiership", "Scottish Premiership"), ("efl championship", "Championship"),
-        ("english championship", "Championship"), ("fa cup", "FA Cup"), ("carabao cup", "EFL Cup"),
-        ("efl cup", "EFL Cup"), ("league cup", "EFL Cup"), ("laliga", "La Liga"), ("la liga", "La Liga"),
-        ("segunda division", "Segunda División"), ("segunda división", "Segunda División"),
-        ("copa del rey", "Copa del Rey"), ("serie a", "Serie A"), ("serie b", "Serie B"),
-        ("coppa italia", "Coppa Italia"), ("2. bundesliga", "2. Bundesliga"), ("bundesliga", "Bundesliga"),
-        ("dfb pokal", "DFB-Pokal"), ("dfb-pokal", "DFB-Pokal"), ("ligue 1", "Ligue 1"), ("ligue 2", "Ligue 2"),
-        ("coupe de france", "Coupe de France"), ("eredivisie", "Eredivisie"), ("primeira liga", "Primeira Liga"),
-        ("saudi pro league", "Saudi Pro League"), ("copa libertadores", "Copa Libertadores"),
-        ("copa sudamericana", "Copa Sudamericana"), ("liga profesional argentina", "Liga Profesional"),
-        ("liga mx", "Liga MX"), ("major league soccer", "MLS"), ("mls", "MLS"), ("a-league", "A-League"),
-        ("super lig", "Süper Lig"), ("süper lig", "Süper Lig"), ("superliga", "Superliga"),
-        ("ekstraklasa", "Ekstraklasa"), ("liga i", "Liga I"),
-    ]
-
-    private static func knownCompetition(in text: String) -> String? {
-        let lowered = text.lowercased()
-        return knownCompetitions.first { entry in
-            lowered.range(of: #"(^|[^\p{L}0-9])"# + NSRegularExpression.escapedPattern(for: entry.phrase)
-                          + #"($|[^\p{L}0-9])"#, options: .regularExpression) != nil
-        }?.name
-    }
-
-    /// A football listing's competition. The title first: one replay add-on
-    /// tags every match "La Liga" but names the real one in the title
-    /// ("… English Premier League Football download free"). Then the genre
-    /// after the sport ("Serie A"). Nil for a channel.
-    private static func competition(of meta: NuvioMeta) -> String? {
-        // A channel ("Sky Sports Premier League", "(FHD) : SKY SPORTS …")
-        // stays with the channels, whatever competition its name carries.
-        let channelGenre = (meta.genres ?? []).contains { genre in
-            let name = genre.lowercased()
-            return ["network", "channel", "iptv", "recording"].contains { name.contains($0) }
-        }
-        if channelGenre || meta.name.hasPrefix("📺")
-            || meta.name.range(of: #"(?i)^\s*\((4k|uhd|fhd|hd|sd)\)\s*:"#, options: .regularExpression) != nil {
-            return nil
-        }
-        if let named = knownCompetition(in: meta.name) { return named }
-        let generic: Set<String> = ["football", "soccer", "sport", "sports", "live", "tv", "recap", "replay", "highlights"]
-        let genre = meta.genres?.first { genre in
-            let name = genre.lowercased().trimmingCharacters(in: .whitespaces)
-            return !name.isEmpty && !generic.contains(name)
-                && !name.contains("iptv") && !name.contains("recording") && !name.contains("channel")
-                && !name.contains("network")
-        }
-        guard let genre else { return nil }
-        return knownCompetition(in: genre) ?? genre
-    }
-
-    /// Football alone has leagues enough to need sorting out: the folder
-    /// says so, or most of what it shows is football.
-    private var isFootball: Bool {
-        let title = folder.title.lowercased()
-        if title.contains("football") || title.contains("soccer") { return true }
-        let items = shownItems
-        let football = items.filter { meta in
-            (meta.genres ?? []).contains { ["football", "soccer"].contains($0.lowercased()) }
-        }.count
-        return !items.isEmpty && football * 2 > items.count
-    }
-
-    /// The competitions on show, busiest first (ties in listing order);
-    /// empty when it is not football or there is only one.
     private var competitions: [String] {
-        guard isFootball else { return [] }
-        var counts: [String: Int] = [:]
-        var firstSeen: [String: Int] = [:]
-        for meta in shownItems {
-            guard let name = Self.competition(of: meta) else { continue }
-            counts[name, default: 0] += 1
-            if firstSeen[name] == nil { firstSeen[name] = firstSeen.count }
-        }
-        guard counts.count > 1 else { return [] }
-        return counts.keys.sorted {
-            counts[$0]! != counts[$1]! ? counts[$0]! > counts[$1]! : firstSeen[$0]! < firstSeen[$1]!
-        }
+        FootballCompetitions.competitions(folderTitle: folder.title, items: shownItems)
     }
 
-    /// The chip and section for what has no competition: channels, mostly.
-    private static let otherKey = "\u{0}other"
-    private var otherTitle: String { L10n.string("football_competition_other", fallback: "Channels & other") }
-    private var hasOther: Bool { shownItems.contains { Self.competition(of: $0) == nil } }
+    private static var otherKey: String { FootballCompetitions.otherKey }
+    private var otherTitle: String { FootballCompetitions.otherTitle }
+    private var hasOther: Bool { shownItems.contains { FootballCompetitions.competition(of: $0) == nil } }
+    private static func competition(of meta: NuvioMeta) -> String? { FootballCompetitions.competition(of: meta) }
 
     /// What the grid shows: one section per competition (channels and the
     /// rest last), or just the competition picked, or everything unsorted

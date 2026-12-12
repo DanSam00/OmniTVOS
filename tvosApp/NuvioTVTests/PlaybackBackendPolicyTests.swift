@@ -3353,3 +3353,36 @@ final class PlaceholderStreamTests: XCTestCase {
         XCTAssertEqual(SmartPlaybackSelector.playableStreams(from: [notice, real]).map(\.url), [real.url])
     }
 }
+
+/// Football folders' competitions, shared by the iPhone's chips and the Apple
+/// TV and Mac folder's competition tabs.
+final class FootballCompetitionsTests: XCTestCase {
+    private func match(_ name: String, _ genres: [String]) -> NuvioMeta {
+        NuvioMeta(id: name, name: name, description: nil, posterUrl: nil, backgroundUrl: nil, logoUrl: nil,
+                  imdbId: nil, tmdbId: nil, type: "sport", year: nil, genres: genres, rating: nil,
+                  releaseInfo: nil, runtime: nil, cast: nil, director: nil, writer: nil,
+                  certification: nil, country: nil, released: nil)
+    }
+
+    func testTitleBeatsAMislabelledGenreAndSpellingsMerge() {
+        XCTAssertEqual(FootballCompetitions.competition(of: match(
+            "Arsenal vs Chelsea English Premier League Football download free", ["Soccer", "La Liga"])), "Premier League")
+        XCTAssertEqual(FootballCompetitions.competition(of: match("Como vs Juventus", ["Football", "Italy Serie A"])), "Serie A")
+        XCTAssertEqual(FootballCompetitions.competition(of: match("Al-Hilal vs Al Ain", ["Football", "AFC Champions League Elite"])),
+                       "AFC Champions League")
+        XCTAssertNil(FootballCompetitions.competition(of: match("📺 Sky Sports Premier League", ["NETWORKS"])))
+        XCTAssertNil(FootballCompetitions.competition(of: match("(FHD) : SKY SPORTS PREMIER LEAGUE", ["Football"])))
+    }
+
+    func testCompetitionsAreBusiestFirstAndOnlyForFootball() {
+        let items = [
+            match("A vs B", ["Football", "La Liga"]), match("C vs D", ["Football", "Serie A"]),
+            match("E vs F", ["Football", "Serie A"]), match("📺 beIN Sports 1", ["NETWORKS"]),
+        ]
+        XCTAssertEqual(FootballCompetitions.competitions(folderTitle: "Football", items: items), ["Serie A", "La Liga"])
+        XCTAssertEqual(FootballCompetitions.competitions(folderTitle: "Movies", items: [match("X", ["Drama"])]), [])
+        XCTAssertTrue(FootballCompetitions.matches(items[3], key: FootballCompetitions.otherKey))
+        XCTAssertFalse(FootballCompetitions.matches(items[0], key: "Serie A"))
+        XCTAssertTrue(FootballCompetitions.matches(items[0], key: nil))
+    }
+}

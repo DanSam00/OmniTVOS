@@ -31,6 +31,8 @@ private struct CollectionFolderSourceLoad {
 /// band per catalog strip; Tabs mode is the tab bar above a single grid band.
 enum CollectionFolderFocusBand {
     static let tabs = "collection.tabs"
+    /// Football folders: the competition tabs under the source tabs.
+    static let competitions = "collection.competitions"
     static let grid = "collection.grid"
 
     static func row(_ id: String) -> String { "collection.row.\(id)" }
@@ -73,6 +75,9 @@ struct CollectionFolderBrowseView: View {
     /// what did load.
     @State private var sourceNotice: String?
     @State private var selectedTabIndex = 0
+    /// Football folders only: the competition picked (a name, or
+    /// `FootballCompetitions.otherKey`), nil for all of them.
+    @State private var selectedCompetition: String?
     /// Kept while the caret is on the tabs or the hero, so the art stays on
     /// the last title rather than going back to the folder's.
     @State private var lastFocusedBackdropURLString: String?
@@ -126,7 +131,95 @@ struct CollectionFolderBrowseView: View {
         return labels
     }
 
+    /// The grid's titles: the source tab's, narrowed to the competition
+    /// picked in a football folder.
     private var displayedGridItems: [NuvioMeta] {
+        let tabItems = sourceTabItems
+        guard selectedCompetition != nil, !competitionKeys.isEmpty else { return tabItems }
+        return tabItems.filter { FootballCompetitions.matches($0, key: selectedCompetition) }
+    }
+
+    // MARK: Football competitions
+
+    /// What the competition tabs are worked out from: the source tab's titles
+    /// in Tabs mode, every loaded title in Rows mode.
+    private var competitionBaseItems: [NuvioMeta] {
+        guard usesRows else { return sourceTabItems }
+        // The rows as loaded so far (they grow page by page), once each.
+        var seen = Set<String>()
+        return catalogRows.flatMap(\.items).filter { seen.insert($0.id).inserted }
+    }
+
+    /// The competitions in a football folder, busiest first, then channels
+    /// and the rest; empty for any other folder, or with only one.
+    private var competitionKeys: [String] {
+        let base = competitionBaseItems
+        let names = FootballCompetitions.competitions(folderTitle: folder.title, items: base)
+        guard !names.isEmpty else { return [] }
+        let hasOther = base.contains { FootballCompetitions.competition(of: $0) == nil }
+        return names + (hasOther ? [FootballCompetitions.otherKey] : [])
+    }
+
+    /// "All competitions", then one tab per key.
+    private var competitionLabels: [String] {
+        let keys = competitionKeys
+        guard !keys.isEmpty else { return [] }
+        return [L10n.string("football_all_competitions", fallback: "All competitions")]
+            + keys.map { $0 == FootballCompetitions.otherKey ? FootballCompetitions.otherTitle : $0 }
+    }
+
+    /// The tab index of the competition picked: 0 for All.
+    private var selectedCompetitionIndex: Int {
+        guard let selectedCompetition, let index = competitionKeys.firstIndex(of: selectedCompetition) else { return 0 }
+        return index + 1
+    }
+
+    private func selectCompetition(at index: Int) {
+        let keys = competitionKeys
+        selectedCompetition = index > 0 && keys.indices.contains(index - 1) ? keys[index - 1] : nil
+    }
+
+    /// Rows mode in a football folder: every strip narrowed to the
+    /// competition picked, empty strips dropped.
+    private var displayedRows: [CollectionFolderCatalogRow] {
+        guard usesRows, selectedCompetition != nil, !competitionKeys.isEmpty else { return catalogRows }
+        return catalogRows.compactMap { row in
+            var narrowed = row
+            narrowed.items = row.items.filter { FootballCompetitions.matches($0, key: selectedCompetition) }
+            return narrowed.items.isEmpty ? nil : narrowed
+        }
+    }
+
+    private var competitionBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 12) {
+                ForEach(Array(competitionLabels.enumerated()), id: \.offset) { index, label in
+                    CollectionFolderTabButton(
+                        label: label,
+                        isSelected: selectedCompetitionIndex == index,
+                        macIsFocused: macCaretIsOnCompetition(index)
+                    ) {
+                        selectCompetition(at: index)
+                    }
+                }
+            }
+            .padding(.horizontal, 60)
+            .padding(.vertical, 8)
+        }
+        .scrollClipDisabledIfAvailable()
+        .focusSection()
+    }
+
+    private func macCaretIsOnCompetition(_ index: Int) -> Bool {
+        #if os(macOS)
+        return macFocus.isFocused(CollectionFolderFocusBand.competitions, String(index))
+        #else
+        return false
+        #endif
+    }
+
+    /// The source tab's titles, before any competition is picked.
+    private var sourceTabItems: [NuvioMeta] {
         guard !usesRows else { return items }
         guard !tabLabels.isEmpty else { return items }
         if folder.showAllTab, selectedTabIndex == 0 {
@@ -209,6 +302,8 @@ struct CollectionFolderBrowseView: View {
         .onChange(of: focusedItemID) { _, newValue in
             if let newValue { lastFocusedItemID = newValue }
         }
+        // A competition belongs to the source tab it was picked on.
+        .onChange(of: selectedTabIndex) { _, _ in selectedCompetition = nil }
         .onChange(of: focusedBackdropURLString) { _, url in
             if let url { lastFocusedBackdropURLString = url }
         }
@@ -258,6 +353,10 @@ struct CollectionFolderBrowseView: View {
 
                 if !tabLabels.isEmpty {
                     tabBar
+                }
+
+                if !isLoading, !competitionLabels.isEmpty {
+                    competitionBar
                 }
 
                 if !isLoading, errorMessage == nil, let sourceNotice {
@@ -355,6 +454,10 @@ struct CollectionFolderBrowseView: View {
                         .foregroundColor(.white.opacity(0.7))
                         .frame(maxWidth: .infinity, minHeight: 260)
                 } else {
+                    if !competitionLabels.isEmpty {
+                        competitionBar
+                            .padding(.bottom, 8)
+                    }
                     if let sourceNotice {
                         sourceNoticeText(sourceNotice)
                             .padding(.horizontal, TVLayout.rowLeading)
@@ -371,7 +474,7 @@ struct CollectionFolderBrowseView: View {
         ScrollViewReader { macRowScroll in
             ScrollView {
                 VStack(alignment: .leading, spacing: TVHomeLayout.sectionSpacing) {
-                    ForEach(catalogRows) { row in
+                    ForEach(displayedRows) { row in
                         // The anchor is a marker above the strip, not the strip
                         // itself: a row is a container with its own horizontal
                         // scrolling, and `scrollTo` aimed at one was accepted
@@ -635,7 +738,7 @@ struct CollectionFolderBrowseView: View {
         }
         .focusSection()
         .defaultFocusIfAvailable($focusedItemID, firstFocusID)
-        .id(selectedTabIndex)
+        .id("\(selectedTabIndex)|\(selectedCompetition ?? "")")
         #if os(macOS)
         .modifier(MacScrollProxyCapture(proxy: macGridScroll, stored: $macScrollProxy))
         #endif
@@ -644,7 +747,7 @@ struct CollectionFolderBrowseView: View {
 
     private var firstFocusID: String? {
         if usesRows {
-            guard let row = catalogRows.first(where: { !$0.items.isEmpty }),
+            guard let row = displayedRows.first(where: { !$0.items.isEmpty }),
                   let item = row.items.first else {
                 return nil
             }
@@ -689,8 +792,13 @@ struct CollectionFolderBrowseView: View {
     private var macBands: [MacFocusBand] {
         guard !isLoading else { return [] }
 
+        let competitionBand: [MacFocusBand] = competitionLabels.isEmpty ? [] : [MacFocusBand(
+            id: CollectionFolderFocusBand.competitions,
+            items: competitionLabels.indices.map(String.init)
+        )]
+
         if usesRows {
-            return catalogRows.compactMap { row in
+            return competitionBand + displayedRows.compactMap { row in
                 guard !row.items.isEmpty else { return nil }
                 return MacFocusBand(
                     id: CollectionFolderFocusBand.row(row.id),
@@ -706,6 +814,7 @@ struct CollectionFolderBrowseView: View {
                 items: tabLabels.indices.map(String.init)
             ))
         }
+        bands += competitionBand
         let items = displayedGridItems
         if !items.isEmpty {
             bands.append(MacFocusBand(
@@ -752,11 +861,12 @@ struct CollectionFolderBrowseView: View {
     /// The caret only has to be rebuilt when the shape of the screen changes —
     /// a row gaining a page, a tab switching, the load finishing.
     private var macBandSignature: String {
+        let competitions = "\(competitionLabels.count):\(selectedCompetition ?? "")"
         if usesRows {
-            let rows = catalogRows.map { "\($0.id):\($0.items.count)" }.joined(separator: ",")
-            return "rows:\(isLoading):\(rows)"
+            let rows = displayedRows.map { "\($0.id):\($0.items.count)" }.joined(separator: ",")
+            return "rows:\(isLoading):\(competitions):\(rows)"
         }
-        return "grid:\(isLoading):\(selectedTabIndex):\(displayedGridItems.count)"
+        return "grid:\(isLoading):\(selectedTabIndex):\(competitions):\(displayedGridItems.count)"
     }
 
     private func macIsFocused(_ band: String, _ item: String) -> Bool {
@@ -767,6 +877,12 @@ struct CollectionFolderBrowseView: View {
         if band == CollectionFolderFocusBand.tabs {
             guard let index = Int(item), tabLabels.indices.contains(index) else { return }
             selectedTabIndex = index
+            return
+        }
+
+        if band == CollectionFolderFocusBand.competitions {
+            guard let index = Int(item), competitionLabels.indices.contains(index) else { return }
+            selectCompetition(at: index)
             return
         }
 
@@ -808,6 +924,7 @@ struct CollectionFolderBrowseView: View {
         errorMessage = nil
         sourceNotice = nil
         selectedTabIndex = 0
+        selectedCompetition = nil
 
         let sources = folder.sources
         if sources.isEmpty {
