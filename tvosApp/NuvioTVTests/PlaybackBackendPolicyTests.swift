@@ -3386,3 +3386,40 @@ final class FootballCompetitionsTests: XCTestCase {
         XCTAssertTrue(FootballCompetitions.matches(items[0], key: nil))
     }
 }
+
+extension FootballCompetitionsTests {
+    /// What one redraw of the football folder costs on Apple TV and Mac: the
+    /// competitions worked out for every tab button (24) over the loaded
+    /// matches (300). Was seconds per key press; must stay well under a frame.
+    func testOneRedrawOfTheCompetitionTabsIsCheap() {
+        let leagues = ["Serie A", "La Liga", "Bundesliga", "Ligue 1", "Eredivisie", "Saudi Pro League"]
+        let items = (0..<300).map { index in
+            index % 5 == 0
+                ? match("Team \(index) vs Team \(index + 1) English Premier League Football download free", ["Soccer", "La Liga"])
+                : match("Team \(index) vs Team \(index + 1)", ["Football", leagues[index % leagues.count]])
+        }
+        let start = Date()
+        for _ in 0..<24 { _ = FootballCompetitions.competitions(folderTitle: "Football", items: items) }
+        let elapsed = Date().timeIntervalSince(start)
+        print("ART-PERF one redraw: \(Int(elapsed * 1000)) ms")
+        XCTAssertLessThan(elapsed, 0.05)
+    }
+}
+
+/// Top Shelf and widget links open the edition that made them: its own
+/// scheme, not the `nuvio-tv` every edition registers (Omni X's Top Shelf
+/// row opened the Omni app).
+final class EditionLinkSchemeTests: XCTestCase {
+    func testTopShelfLinksUseThisEditionsScheme() throws {
+        let bundleID = try XCTUnwrap(Bundle.main.bundleIdentifier).lowercased()
+        XCTAssertEqual(omniAppURLScheme, bundleID)
+        let entry = TopShelfEntry(contentId: "tt0944947", contentType: "series", title: "Show",
+                                  subtitle: nil, imageURL: nil, progress: 0.5)
+        XCTAssertEqual(entry.deepLinkURL?.scheme, bundleID)
+        XCTAssertEqual(entry.deepLinkURL?.host, "continue-watching")
+        let registered = (Bundle.main.object(forInfoDictionaryKey: "CFBundleURLTypes") as? [[String: Any]] ?? [])
+            .flatMap { $0["CFBundleURLSchemes"] as? [String] ?? [] }
+            .map { $0.lowercased() }
+        XCTAssertTrue(registered.contains(bundleID), "the app must register its own scheme")
+    }
+}

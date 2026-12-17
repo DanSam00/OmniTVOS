@@ -1115,7 +1115,9 @@ struct ContentView: View {
 
         // nuvio://meta?type=&id=  |  nuvio-tv://details?…  |  nuvio-tv://continue-watching?…
         // Also accepts com.nuvio.app.tv and path-style /meta/… /details/…
-        guard ["nuvio", "nuvio-tv", "com.nuvio.app.tv"].contains(scheme) else { return }
+        // Plus this edition's own scheme (its bundle id), which Top Shelf
+        // and the widgets use so the right edition opens.
+        guard ["nuvio", "nuvio-tv", "com.nuvio.app.tv", omniAppURLScheme].contains(scheme) else { return }
 
         // Infuse returns here after its player closes. Keep this before the
         // generic id guard: callback URLs intentionally carry only a session

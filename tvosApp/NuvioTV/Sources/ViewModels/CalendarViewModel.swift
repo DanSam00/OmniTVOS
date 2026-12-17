@@ -980,13 +980,23 @@ enum FootballCompetitions {
         ("ekstraklasa", "Ekstraklasa"), ("liga i", "Liga I"),
     ]
 
+    /// `known` as whole-word patterns, built once: building them on every
+    /// call, for every match, on every redraw of the Apple TV and Mac folder
+    /// (whose 24 competition tabs each asked again) froze it for seconds.
+    private static let knownPatterns: [(regex: NSRegularExpression, name: String)] = known.compactMap { entry in
+        let pattern = #"(^|[^\p{L}0-9])"# + NSRegularExpression.escapedPattern(for: entry.phrase) + #"($|[^\p{L}0-9])"#
+        return (try? NSRegularExpression(pattern: pattern)).map { ($0, entry.name) }
+    }
+    private static let channelPrefix = try? NSRegularExpression(pattern: #"(?i)^\s*\((4k|uhd|fhd|hd|sd)\)\s*:"#)
+
     private static func knownCompetition(in text: String) -> String? {
         let lowered = text.lowercased()
-        return known.first { entry in
-            lowered.range(of: #"(^|[^\p{L}0-9])"# + NSRegularExpression.escapedPattern(for: entry.phrase)
-                          + #"($|[^\p{L}0-9])"#, options: .regularExpression) != nil
-        }?.name
+        let range = NSRange(lowered.startIndex..., in: lowered)
+        return knownPatterns.first { $0.regex.firstMatch(in: lowered, range: range) != nil }?.name
     }
+
+    private static let memoLock = NSLock()
+    nonisolated(unsafe) private static var memo: [String: String] = [:]
 
     /// A football listing's competition. The title first: one replay add-on
     /// tags every match "La Liga" but names the real one in the title
@@ -995,12 +1005,31 @@ enum FootballCompetitions {
     /// League", "(FHD) : SKY SPORTS …"), whatever competition its name
     /// carries.
     static func competition(of meta: NuvioMeta) -> String? {
+        // Remembered per listing: a folder asks about the same matches on
+        // every redraw.
+        let key = meta.id + "\u{1f}" + meta.name + "\u{1f}" + (meta.genres ?? []).joined(separator: "\u{1e}")
+        memoLock.lock()
+        if let known = memo[key] {
+            memoLock.unlock()
+            return known.isEmpty ? nil : known
+        }
+        memoLock.unlock()
+        let answer = workOutCompetition(of: meta)
+        memoLock.lock()
+        if memo.count > 20_000 { memo.removeAll(keepingCapacity: true) }
+        memo[key] = answer ?? ""
+        memoLock.unlock()
+        return answer
+    }
+
+    private static func workOutCompetition(of meta: NuvioMeta) -> String? {
         let channelGenre = (meta.genres ?? []).contains { genre in
             let name = genre.lowercased()
             return ["network", "channel", "iptv", "recording"].contains { name.contains($0) }
         }
+        let nameRange = NSRange(meta.name.startIndex..., in: meta.name)
         if channelGenre || meta.name.hasPrefix("📺")
-            || meta.name.range(of: #"(?i)^\s*\((4k|uhd|fhd|hd|sd)\)\s*:"#, options: .regularExpression) != nil {
+            || channelPrefix?.firstMatch(in: meta.name, range: nameRange) != nil {
             return nil
         }
         if let named = knownCompetition(in: meta.name) { return named }

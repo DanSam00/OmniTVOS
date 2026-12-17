@@ -78,6 +78,10 @@ struct CollectionFolderBrowseView: View {
     /// Football folders only: the competition picked (a name, or
     /// `FootballCompetitions.otherKey`), nil for all of them.
     @State private var selectedCompetition: String?
+    /// `competitionKeys`, worked out when the titles or the source tab
+    /// change — not on every redraw, which each move of the caret or focus
+    /// causes (see `competitionSignature`).
+    @State private var competitionKeys: [String] = []
     /// Kept while the caret is on the tabs or the hero, so the art stays on
     /// the last title rather than going back to the folder's.
     @State private var lastFocusedBackdropURLString: String?
@@ -150,9 +154,16 @@ struct CollectionFolderBrowseView: View {
         return catalogRows.flatMap(\.items).filter { seen.insert($0.id).inserted }
     }
 
+    /// What `competitionKeys` depends on: the tab, and each row's titles so
+    /// far (they grow page by page).
+    private var competitionSignature: String {
+        let rows = catalogRows.map { "\($0.id):\($0.items.count)" }.joined(separator: ",")
+        return "\(usesRows)|\(selectedTabIndex)|\(isLoading)|\(rows)"
+    }
+
     /// The competitions in a football folder, busiest first, then channels
     /// and the rest; empty for any other folder, or with only one.
-    private var competitionKeys: [String] {
+    private func workOutCompetitionKeys() -> [String] {
         let base = competitionBaseItems
         let names = FootballCompetitions.competitions(folderTitle: folder.title, items: base)
         guard !names.isEmpty else { return [] }
@@ -304,6 +315,10 @@ struct CollectionFolderBrowseView: View {
         }
         // A competition belongs to the source tab it was picked on.
         .onChange(of: selectedTabIndex) { _, _ in selectedCompetition = nil }
+        .onChange(of: competitionSignature, initial: true) { _, _ in
+            let keys = workOutCompetitionKeys()
+            if keys != competitionKeys { competitionKeys = keys }
+        }
         .onChange(of: focusedBackdropURLString) { _, url in
             if let url { lastFocusedBackdropURLString = url }
         }

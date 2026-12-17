@@ -30,6 +30,7 @@
 		<dict>
 			<key>CFBundleURLSchemes</key>
 			<array>
+				<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
 				<string>nuvio</string>
 				<string>nuvio-tv</string>
 				<string>com.nuvio.app.tv</string>

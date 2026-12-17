@@ -97,7 +97,7 @@ struct UpcomingEpisodeEntry: Codable, Equatable, Identifiable {
 
     var deepLinkURL: URL? {
         var components = URLComponents()
-        components.scheme = "nuvio-tv"
+        components.scheme = omniAppURLScheme
         components.host = "details"
         components.queryItems = [
             URLQueryItem(name: "id", value: metaId),

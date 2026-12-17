@@ -40,6 +40,19 @@ public let topShelfAppGroupID: String = {
     return "group.\(bundleID)"
 }()
 
+/// The link scheme that opens this edition and no other: its bundle
+/// identifier (the extension's, less `.TopShelf` / `.Widgets`), which each
+/// app registers as `$(PRODUCT_BUNDLE_IDENTIFIER)`. The shared `nuvio-tv`
+/// scheme is registered by every edition, so tvOS opened a Top Shelf card in
+/// whichever it liked — Omni X's row opened the Omni app.
+public let omniAppURLScheme: String = {
+    var bundleID = Bundle.main.bundleIdentifier ?? "nuvio-tv"
+    for suffix in [".TopShelf", ".Widgets"] where bundleID.hasSuffix(suffix) {
+        bundleID = String(bundleID.dropLast(suffix.count))
+    }
+    return bundleID.lowercased()
+}()
+
 /// One card on the Top Shelf row.
 public struct TopShelfEntry: Codable, Equatable {
     public let contentId: String
@@ -86,7 +99,7 @@ public struct TopShelfEntry: Codable, Equatable {
     /// The app resolves URL-less synced and Next Up entries after opening.
     public var deepLinkURL: URL? {
         var components = URLComponents()
-        components.scheme = "nuvio-tv"
+        components.scheme = omniAppURLScheme
         components.host = "continue-watching"
         components.queryItems = [
             URLQueryItem(name: "id", value: contentId),
