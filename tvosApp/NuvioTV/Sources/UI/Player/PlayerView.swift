@@ -90,6 +90,8 @@ struct PlayerView: View {
 
     @State private var didHandleFinished = false
     @State private var didReportPlaybackStarted = false
+    /// This player's own hold on the screen (`PlaybackWakeLock`).
+    @State private var wakeLockID = UUID()
     @FocusState private var remoteInputFocused: Bool
     @FocusState private var nextEpisodeFocused: Bool
     @FocusState private var cancelAutoPlayFocused: Bool
@@ -671,7 +673,7 @@ struct PlayerView: View {
         .onAppear {
             // Hold for the full player session (not only .playing/.buffering).
             // Status flicker previously re-enabled Sleep After mid-watch.
-            PlaybackWakeLock.acquire()
+            PlaybackWakeLock.acquire(.player(wakeLockID))
             #if (os(macOS) && OMNI_MAC_DEBUG_PLAY) || (os(tvOS) && OMNI_TV_DEBUG_PLAY)
             // `-OmniDebugControlsAfter <seconds>`: bring the controls up and
             // keep them up, for screenshots, without pressing anything.
@@ -785,8 +787,9 @@ struct PlayerView: View {
             MacKeyRouter.shared.popBarrier(macKeyBarrier)
             macKeyBarrier = nil
             #endif
+            // Picture in picture keeps a hold of its own while it plays on.
+            PlaybackWakeLock.release(.player(wakeLockID))
             if !PictureInPictureManager.shared.isPictureInPictureActive {
-                PlaybackWakeLock.release()
                 viewModel.shutdown()
             }
         }

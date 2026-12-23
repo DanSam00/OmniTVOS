@@ -45,23 +45,34 @@ enum PlaybackAudioSession {
 ///
 /// Hold this for the entire `PlayerView` lifetime (including pause/buffering),
 /// and reassert periodically in case the system or another UI path clears it.
+///
+/// Holds are named, not counted: taking one twice is still one hold. Counted,
+/// each return from picture in picture added a hold that nothing released, and
+/// the screen then stayed on until the app quit.
 @MainActor
 enum PlaybackWakeLock {
-    private static var holdCount = 0
+    enum Holder: Hashable {
+        /// One full-screen player, by its view's own id.
+        case player(UUID)
+        case pictureInPicture
+    }
+
+    private static var holders: Set<Holder> = []
+    static var isHeld: Bool { !holders.isEmpty }
     private static var reassertTimer: Timer?
 
-    /// Begin preventing sleep. Nested acquires are reference-counted.
-    static func acquire() {
-        holdCount += 1
+    /// Begin preventing sleep, until every holder has released.
+    static func acquire(_ holder: Holder) {
+        guard holders.insert(holder).inserted else { return reassert() }
         apply(disabled: true)
         activateAudioSession()
         startReassertTimerIfNeeded()
     }
 
     /// End preventing sleep when the last holder releases.
-    static func release() {
-        holdCount = max(0, holdCount - 1)
-        if holdCount == 0 {
+    static func release(_ holder: Holder) {
+        guard holders.remove(holder) != nil else { return }
+        if holders.isEmpty {
             reassertTimer?.invalidate()
             reassertTimer = nil
             apply(disabled: false)
@@ -70,7 +81,7 @@ enum PlaybackWakeLock {
 
     /// Force the idle timer off while a hold is active (safe to call often).
     static func reassert() {
-        guard holdCount > 0 else { return }
+        guard isHeld else { return }
         apply(disabled: true)
     }
 

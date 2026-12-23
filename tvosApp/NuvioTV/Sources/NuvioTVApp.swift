@@ -1816,10 +1816,6 @@ struct ContentView: View {
             }
             completion(true)
         }
-
-        PictureInPictureManager.shared.onDidStopPiPWithoutRestoring = {
-            PlaybackWakeLock.release()
-        }
     }
 
     /// The persistent tab view plus any Details/Player overlay. Keeping the tab

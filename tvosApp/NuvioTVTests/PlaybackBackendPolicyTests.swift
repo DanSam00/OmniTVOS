@@ -3556,3 +3556,37 @@ final class FakeSourceSizeTests: XCTestCase {
         XCTAssertTrue(StreamAvailability.isRealSource(real, for: request, includeDebrid: true, cachedOnly: false))
     }
 }
+
+/// The Mac's screen stayed on after a video closed: each return from picture
+/// in picture added a hold that nothing released.
+@MainActor
+final class PlaybackWakeLockTests: XCTestCase {
+    func testReturningFromPictureInPictureTwiceReleasesOnClose() {
+        XCTAssertFalse(PlaybackWakeLock.isHeld)
+        var player = PlaybackWakeLock.Holder.player(UUID())
+        PlaybackWakeLock.acquire(player)
+        for _ in 0..<2 {
+            PlaybackWakeLock.acquire(.pictureInPicture)
+            PlaybackWakeLock.release(player)
+            XCTAssertTrue(PlaybackWakeLock.isHeld, "held while picture in picture plays on")
+            player = .player(UUID())
+            PlaybackWakeLock.acquire(player)
+            PlaybackWakeLock.release(.pictureInPicture)
+            XCTAssertTrue(PlaybackWakeLock.isHeld)
+        }
+        PlaybackWakeLock.release(player)
+        XCTAssertFalse(PlaybackWakeLock.isHeld)
+    }
+
+    func testRepeatedAppearIsOneHoldAndStrayReleaseIsHarmless() {
+        let old = PlaybackWakeLock.Holder.player(UUID()), new = PlaybackWakeLock.Holder.player(UUID())
+        PlaybackWakeLock.acquire(old)
+        PlaybackWakeLock.acquire(old)
+        PlaybackWakeLock.acquire(new)
+        PlaybackWakeLock.release(old)
+        PlaybackWakeLock.release(old)
+        XCTAssertTrue(PlaybackWakeLock.isHeld, "the new player keeps its own")
+        PlaybackWakeLock.release(new)
+        XCTAssertFalse(PlaybackWakeLock.isHeld)
+    }
+}

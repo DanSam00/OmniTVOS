@@ -72,7 +72,18 @@ private func pipLog(_ line: String) {
 final class PictureInPictureManager: NSObject, ObservableObject {
     static let shared = PictureInPictureManager()
 
-    @Published private(set) var isPictureInPictureActive: Bool = false
+    @Published private(set) var isPictureInPictureActive: Bool = false {
+        didSet {
+            // Every way in or out of picture in picture sets this, so its hold
+            // on the screen can't outlive it.
+            guard oldValue != isPictureInPictureActive else { return }
+            if isPictureInPictureActive {
+                PlaybackWakeLock.acquire(.pictureInPicture)
+            } else {
+                PlaybackWakeLock.release(.pictureInPicture)
+            }
+        }
+    }
     @Published private(set) var isPictureInPicturePossible: Bool = false
 
     var isPictureInPictureSupported: Bool {
@@ -247,9 +258,6 @@ final class PictureInPictureManager: NSObject, ObservableObject {
         didRequestAutomaticStop = false
     }
     #endif
-
-    /// Invoked when PiP is closed by the user (via X button) without restoring full-screen UI.
-    var onDidStopPiPWithoutRestoring: (() -> Void)?
 
     /// Invoked when the user clicks the expand / restore button on the system PiP window.
     var onRestoreUI: ((ActivePlaybackContext, @escaping (Bool) -> Void) -> Void)?
@@ -441,7 +449,6 @@ final class PictureInPictureManager: NSObject, ObservableObject {
         activeAetherController?.engine.pictureInPictureActive = false
         activeAetherController?.rebindSurface()
         if !restoring {
-            onDidStopPiPWithoutRestoring?()
             invalidateSession()
         }
         isRestoringUI = false
@@ -582,7 +589,6 @@ extension PictureInPictureManager: @preconcurrency AVPictureInPictureControllerD
         activeAetherController?.rebindSurface()
 
         if !isRestoringUI {
-            onDidStopPiPWithoutRestoring?()
             invalidateSession()
         }
         isRestoringUI = false
