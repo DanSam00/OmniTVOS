@@ -397,8 +397,9 @@ enum AutoStreamQuality {
         }
     }
 
-    /// Minutes from a runtime like "120 min", "1h 45m" or "45".
+    /// Minutes from a runtime like "120 min", "1h 45m", "45" or "12:23".
     static func runtimeMinutes(_ text: String?) -> Int? {
+        if let clock = NuvioClockRuntime.seconds(text) { return max(1, Int((clock / 60).rounded())) }
         guard let text = text?.lowercased(), !text.isEmpty else { return nil }
         let numbers = text.components(separatedBy: CharacterSet.decimalDigits.inverted).compactMap(Int.init)
         guard let first = numbers.first else { return nil }

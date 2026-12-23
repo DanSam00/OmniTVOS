@@ -51,6 +51,24 @@ enum NuvioDateDisplay {
     }()
 }
 
+/// Reads runtimes written as a clock, which clip add-ons use: "12:23" is
+/// 12 min 23 s and "1:12:23" is 1 h 12 min 23 s. Nil for any other form, so
+/// each caller's own reading of "115 min" or "1h 55min" still applies.
+/// Without this, "12:23" lost its colon and became 1,223 minutes.
+enum NuvioClockRuntime {
+    static func seconds(_ runtime: String?) -> Double? {
+        guard let text = runtime?.trimmingCharacters(in: .whitespacesAndNewlines) else { return nil }
+        let parts = text.split(separator: ":", omittingEmptySubsequences: false)
+        guard parts.count == 2 || parts.count == 3 else { return nil }
+        let numbers = parts.compactMap { part in
+            part.allSatisfy({ $0.isASCII && $0.isNumber }) ? Int(part) : nil
+        }
+        guard numbers.count == parts.count, numbers.dropFirst().allSatisfy({ $0 < 60 }) else { return nil }
+        let total = numbers.reduce(0.0) { $0 * 60 + Double($1) }
+        return total > 0 ? total : nil
+    }
+}
+
 /// Formats Stremio/Cinemeta runtime strings ("142 min", "120", "1h 55min")
 /// into hour/minute display ("2h 22m", "2h", "45m").
 enum NuvioRuntimeDisplay {
@@ -65,7 +83,9 @@ enum NuvioRuntimeDisplay {
         let minutes = firstNumber(in: normalized, pattern: #"(\d+)\s*m(?:in)?"#)
         let totalMinutes: Int?
 
-        if hours != nil || minutes != nil {
+        if let clock = NuvioClockRuntime.seconds(normalized) {
+            totalMinutes = Int((clock / 60).rounded())
+        } else if hours != nil || minutes != nil {
             totalMinutes = (hours ?? 0) * 60 + (minutes ?? 0)
         } else {
             totalMinutes = Int(normalized.filter(\.isNumber))

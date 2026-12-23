@@ -3038,6 +3038,7 @@ struct ContentView: View {
     }
 
     private static func runtimeSeconds(_ runtime: String?) -> Double? {
+        if let clock = NuvioClockRuntime.seconds(runtime) { return clock }
         guard let runtime = runtime?.lowercased(), !runtime.isEmpty else { return nil }
         let hours = firstRuntimeNumber(runtime, pattern: #"(\d+)\s*h"#) ?? 0
         let minutes = firstRuntimeNumber(runtime, pattern: #"(\d+)\s*m(?:in)?"#)

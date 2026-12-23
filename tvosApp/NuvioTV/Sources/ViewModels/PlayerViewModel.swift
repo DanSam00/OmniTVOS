@@ -4151,19 +4151,25 @@ class PlayerViewModel: ObservableObject {
         // however short it is.
         if activeStreamURL?.hasPrefix("file:") == true { return false }
 
-        let loaded = time.duration
-        guard loaded > 0 else { return false }
+        return Self.lengthLooksLikeReplacement(
+            loaded: time.duration,
+            resume: pendingResumeSeconds,
+            expected: expectedDurationSeconds,
+            isTrailer: subtitle == PlaybackMarkers.trailerSubtitle
+        )
+    }
 
-        if let resume = pendingResumeSeconds, resume > loaded + 60 {
-            return true
-        }
-        if let expected = expectedDurationSeconds, expected >= 60, loaded < expected * 0.5 {
-            return true
-        }
-        if subtitle != PlaybackMarkers.trailerSubtitle, loaded < 180 {
-            return true
-        }
-        return false
+    /// The length test behind `loadedStreamLooksLikeReplacement()`. Slates are
+    /// short clips, so anything over five minutes is taken as the real title
+    /// whatever the listing says: a wrong runtime must not stop a good video.
+    /// A clip whose listed runtime agrees with it is the real title too.
+    nonisolated static func lengthLooksLikeReplacement(
+        loaded: Double, resume: Double?, expected: Double?, isTrailer: Bool
+    ) -> Bool {
+        guard loaded > 0, loaded <= 5 * 60 else { return false }
+        if let resume, resume > loaded + 60 { return true }
+        if let expected, expected > 0 { return loaded < expected * 0.5 }
+        return !isTrailer && loaded < 180
     }
 
     /// Confirms — with a short debounce so a transient duration read can't trip
@@ -4211,9 +4217,10 @@ class PlayerViewModel: ObservableObject {
         return runtime
     }
 
-    /// Parses a Stremio/Cinemeta runtime string ("115 min", "1h 55min", "120")
-    /// into seconds. Mirrors the runtime parsing in the details metadata row.
-    private static func runtimeSeconds(from runtime: String?) -> Double? {
+    /// Parses a Stremio/Cinemeta runtime string ("115 min", "1h 55min", "120",
+    /// "12:23") into seconds. Mirrors the details metadata row's parsing.
+    nonisolated static func runtimeSeconds(from runtime: String?) -> Double? {
+        if let clock = NuvioClockRuntime.seconds(runtime) { return clock }
         guard let runtime = runtime?.lowercased().trimmingCharacters(in: .whitespacesAndNewlines),
               !runtime.isEmpty else {
             return nil

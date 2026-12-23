@@ -1735,6 +1735,7 @@ struct TraktProgressService {
     }
 
     private static func runtimeSeconds(for meta: NuvioMeta) -> Double {
+        if let clock = NuvioClockRuntime.seconds(meta.runtime) { return max(clock, 60) }
         let fallback = meta.isSeries ? 45.0 * 60.0 : 120.0 * 60.0
         guard let raw = meta.runtime?.lowercased(), !raw.isEmpty else { return fallback }
         let values = raw.split(whereSeparator: { !$0.isNumber }).compactMap { Double($0) }

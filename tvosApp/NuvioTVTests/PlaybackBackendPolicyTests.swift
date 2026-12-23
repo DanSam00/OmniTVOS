@@ -3423,3 +3423,34 @@ final class EditionLinkSchemeTests: XCTestCase {
         XCTAssertTrue(registered.contains(bundleID), "the app must register its own scheme")
     }
 }
+
+/// A 12:23 clip was refused as an "expired link": its listed runtime lost the
+/// colon and read as 1,223 minutes.
+final class ClipRuntimeTests: XCTestCase {
+    func testClockRuntimes() {
+        XCTAssertEqual(PlayerViewModel.runtimeSeconds(from: "12:23"), 743)
+        XCTAssertEqual(PlayerViewModel.runtimeSeconds(from: "1:12:23"), 4343)
+        XCTAssertEqual(PlayerViewModel.runtimeSeconds(from: "115 min"), 6900)
+        XCTAssertEqual(PlayerViewModel.runtimeSeconds(from: "1h 55min"), 6900)
+        XCTAssertEqual(PlayerViewModel.runtimeSeconds(from: "120"), 7200)
+        XCTAssertNil(NuvioClockRuntime.seconds("12:75"))
+        XCTAssertNil(NuvioClockRuntime.seconds("S1:E2"))
+        XCTAssertEqual(NuvioRuntimeDisplay.formatted("12:23"), "12m")
+        XCTAssertEqual(NuvioRuntimeDisplay.formatted("1:12:23"), "1h 12m")
+        XCTAssertEqual(NuvioRuntimeDisplay.formatted("142 min"), "2h 22m")
+        XCTAssertEqual(AutoStreamQuality.runtimeMinutes("1:12:23"), 72)
+        XCTAssertEqual(AutoStreamQuality.runtimeMinutes("1h 45m"), 105)
+    }
+
+    func testOnlyShortClipsCountAsExpiredLinks() {
+        func refused(_ loaded: Double, resume: Double? = nil, expected: Double? = nil) -> Bool {
+            PlayerViewModel.lengthLooksLikeReplacement(loaded: loaded, resume: resume, expected: expected, isTrailer: false)
+        }
+        XCTAssertFalse(refused(743, expected: 743))
+        XCTAssertFalse(refused(743, expected: 73_380), "a wrong listed runtime must not stop a good video")
+        XCTAssertFalse(refused(100, expected: 100), "a short clip listed as short")
+        XCTAssertTrue(refused(30, expected: 7200))
+        XCTAssertTrue(refused(120, resume: 2400))
+        XCTAssertTrue(refused(30))
+    }
+}

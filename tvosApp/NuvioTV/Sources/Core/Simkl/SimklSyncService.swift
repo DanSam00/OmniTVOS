@@ -2673,6 +2673,7 @@ private func iso8601(_ date: Date) -> String {
 }
 
 private func runtimeSeconds(_ runtime: String?) -> Double? {
+    if let clock = NuvioClockRuntime.seconds(runtime) { return clock }
     guard let runtime else { return nil }
     let value = runtime.split(whereSeparator: { !$0.isNumber }).first.flatMap { Double($0) }
     return value.map { $0 * 60 }
