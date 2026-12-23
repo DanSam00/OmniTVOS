@@ -982,6 +982,12 @@ struct NuvioStream: Identifiable, Codable {
         StreamQualityTags.parse(stream: self).isCached
     }
 
+    /// "[TB download]", "[RD download]": a torrent the debrid service has yet
+    /// to fetch. Its link plays a short "downloading" clip, not the video.
+    var isLabelledDebridDownload: Bool {
+        name?.lowercased().range(of: #"\[[a-z]{2,3} download\]"#, options: .regularExpression) != nil
+    }
+
     /// Returns a copy tagged with the source add-on's logo. Used to attach the
     /// logo after streams are fetched, so the logo lookup never blocks them.
     func withAddonLogoURL(_ logo: String?) -> NuvioStream {

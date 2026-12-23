@@ -371,8 +371,9 @@ class PlayerViewModel: ObservableObject {
 
     /// Re-resolves a fresh stream for the current title/episode when a link
     /// expires or a source fails. `excludedURLs` are links already tried this
-    /// session so failover never loops a dead source. Nil disables recovery.
-    var reloadCurrentStream: ((_ excludedURLs: [String]) async -> PreparedNextStream?)?
+    /// session so failover never loops a dead source. `cachedOnly` keeps to
+    /// sources the debrid service already holds. Nil disables recovery.
+    var reloadCurrentStream: ((_ excludedURLs: [String], _ cachedOnly: Bool) async -> PreparedNextStream?)?
     /// Lists playable sources for a content id (Sources panel).
     var fetchPlaybackSources: ((_ contentId: String, _ type: String) async -> [NuvioStream])?
     /// Resolves a user-picked source into a ready stream (debrid + URL).
@@ -395,6 +396,15 @@ class PlayerViewModel: ObservableObject {
     @Published var playerToast: String?
     /// URLs that failed to load/play this session (watchdog, mpv error, slate).
     private var failedStreamURLs: Set<String> = []
+    /// A source answered with a "still downloading" clip: from here on, only
+    /// cached sources are tried, since opening an uncached one starts another
+    /// download on the viewer's debrid account.
+    private var failoverCachedOnly = false
+
+    private func forgetFailedSources() {
+        failedStreamURLs.removeAll()
+        failoverCachedOnly = false
+    }
 
     // Buffering downgrade — see `BufferingStallMonitor` and
     // `BufferingDowngradePlanner` at the end of this file.
@@ -1323,10 +1333,23 @@ class PlayerViewModel: ObservableObject {
     /// at the last known position.
     private func recoverExpiredStream() {
         if let url = activeStreamURL { failedStreamURLs.insert(url) }
-        attemptFailover(
-            reason: "This stream link has expired. Go back and start it again to load a fresh stream.",
-            toast: nil
-        )
+        let plan = Self.slateRecovery(resume: pendingResumeSeconds, isFirstAttempt: reloadAttempts == 0)
+        failoverCachedOnly = failoverCachedOnly || plan.cachedOnly
+        attemptFailover(reason: plan.reason, toast: nil)
+    }
+
+    /// What a short stand-in clip means. Resuming part-way, the saved link may
+    /// simply have expired, so a fresh one is fetched first. Otherwise the
+    /// source was only just opened: the debrid service is still downloading it,
+    /// or it is a trailer or fake under the title's name (common on release day).
+    nonisolated static func slateRecovery(
+        resume: Double?, isFirstAttempt: Bool
+    ) -> (cachedOnly: Bool, reason: String) {
+        if isFirstAttempt, let resume, resume > 5 {
+            return (false, "This stream link has expired. Go back and start it again to load a fresh stream.")
+        }
+        return (true, "This source only has a short clip, not the full video. Your debrid service may still be "
+            + "downloading it, or it isn't the real thing. Try again later, or pick a cached source.")
     }
 
     private func surfaceExpiredStreamError() {
@@ -1452,13 +1475,14 @@ class PlayerViewModel: ObservableObject {
             ?? storedResumePositionForActiveItem
 
         let excluded = decision.exclusions
+        let cachedOnly = failoverCachedOnly
         Task { @MainActor [weak self] in
             guard let self else { return }
             defer {
                 self.isFailingOver = false
                 // isSwitchingSource cleared in replaceStream / error paths
             }
-            guard let prepared = await reloadCurrentStream(excluded) else {
+            guard let prepared = await reloadCurrentStream(excluded, cachedOnly) else {
                 self.isReloadingStream = false
                 self.isSwitchingSource = false
                 self.status = .error(reason)
@@ -1915,7 +1939,7 @@ class PlayerViewModel: ObservableObject {
            time.duration >= 60,
            !didDetectReplacementStream {
             reloadAttempts = 0
-            failedStreamURLs.removeAll()
+            forgetFailedSources()
         }
 
         // Long, repeated stalls on one source: move to a smaller one.
@@ -3587,7 +3611,7 @@ class PlayerViewModel: ObservableObject {
                 self.status = .paused
                 return
             }
-            self.failedStreamURLs.removeAll()
+            self.forgetFailedSources()
             self.replaceStream(prepared: prepared, episode: nil, resumeFrom: resume)
             self.showPlayerToast("Source switched")
         }
@@ -3657,7 +3681,7 @@ class PlayerViewModel: ObservableObject {
                 }
                 self.isSwitchingSource = false
                 self.activeSourceStream = next
-                self.failedStreamURLs.removeAll()
+                self.forgetFailedSources()
                 self.replaceStream(prepared: prepared, episode: nil, resumeFrom: resume)
                 self.showPlayerToast("Kept buffering — switched to \(label)")
                 return
@@ -3723,7 +3747,7 @@ class PlayerViewModel: ObservableObject {
                 self.status = .paused
                 return
             }
-            self.failedStreamURLs.removeAll()
+            self.forgetFailedSources()
             self.availableSources = []
             self.replaceStream(prepared: prepared, episode: episode, resumeFrom: nil)
         }

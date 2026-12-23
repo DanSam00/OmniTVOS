@@ -73,7 +73,7 @@ struct PlayerView: View {
     /// Re-resolves a fresh stream for the *current* title/episode, used to
     /// recover from an expired link, load timeout, or playback error.
     /// `excludedURLs` are sources already tried this session. Nil disables failover.
-    var reloadCurrentStream: ((_ excludedURLs: [String]) async -> PreparedNextStream?)? = nil
+    var reloadCurrentStream: ((_ excludedURLs: [String], _ cachedOnly: Bool) async -> PreparedNextStream?)? = nil
     /// Lists alternate streams for the Sources side panel.
     var fetchPlaybackSources: ((_ contentId: String, _ type: String) async -> [NuvioStream])? = nil
     /// Resolves a user-selected source for mid-playback switching.

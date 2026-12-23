@@ -173,8 +173,7 @@ enum DownloadStreamChooser {
     }
 
     static func isUncachedDebrid(_ stream: NuvioStream) -> Bool {
-        guard let name = stream.name?.lowercased() else { return false }
-        return name.range(of: #"\[[a-z]{2,3} download\]"#, options: .regularExpression) != nil
+        stream.isLabelledDebridDownload
     }
 
     /// Whether the text before an episode marker gives this show's title:

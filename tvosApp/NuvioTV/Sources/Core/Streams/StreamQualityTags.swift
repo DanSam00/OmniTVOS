@@ -108,7 +108,11 @@ struct StreamQualityTags: Equatable, Codable {
         tags.isAtmos = textContainsAny(fullText, [
             "atmos", "truehd atmos", "ddp atmos", "eac3 atmos", "dd+ atmos"
         ])
-        tags.isCached = isCachedHint == true || textContainsAny(fullText, [
+        // "Uncached" and "not cached" say the opposite of the word in them.
+        let cacheText = fullText.replacingOccurrences(
+            of: #"\b(un|not[ -]|non-?)cached\b"#, with: "", options: [.regularExpression, .caseInsensitive]
+        )
+        tags.isCached = isCachedHint == true || textContainsAny(cacheText, [
             "⚡", "[cached]", "(cached)", " cached", "cached ",
             "[rd+", "rd+", "[pm+", "pm+", "[tb+", "tb+", "torbox+",
             "instant", "debrid +"

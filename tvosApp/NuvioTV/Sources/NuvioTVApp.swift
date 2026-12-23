@@ -2757,7 +2757,8 @@ struct ContentView: View {
     /// Fetches a content id's streams (concurrently) and applies smart selection,
     /// returning a ready-to-play stream. Used both to advance to the next episode
     /// and to reload a fresh link for the current title when one expires or fails.
-    /// `excludingURLs` skips sources already tried this session (failover).
+    /// `excludingURLs` skips sources already tried this session (failover);
+    /// `requireCached` keeps to cached ones whatever the setting says.
     private static func resolveStream(
         contentId: String,
         type: String,
@@ -2765,9 +2766,13 @@ struct ContentView: View {
         profileId: String?,
         excludingURLs: Set<String> = [],
         meta: NuvioMeta? = nil,
-        allowCinemaCopy: Bool = false
+        allowCinemaCopy: Bool = false,
+        requireCached: Bool = false
     ) async -> PreparedNextStream? {
-        let streams = await StreamsRepository.shared.collectStreams(type: type, videoId: contentId)
+        var streams = await StreamsRepository.shared.collectStreams(type: type, videoId: contentId)
+        if requireCached {
+            streams = streams.filter { $0.isLikelyCached && !$0.isLabelledDebridDownload }
+        }
         guard !streams.isEmpty else { return nil }
 
         let store = ProfileSettings.store(for: profileId)
@@ -3082,7 +3087,7 @@ struct ContentView: View {
             resolveNextStream: (isTrailer || !meta.isSeries) ? nil : { episode in
                 await Self.resolveNextEpisodeStream(episode: episode, profileId: profileViewModel.activeProfile?.id, meta: meta)
             },
-            reloadCurrentStream: isTrailer ? nil : { excludedURLs in
+            reloadCurrentStream: isTrailer ? nil : { excludedURLs, cachedOnly in
                 let profileId = profileViewModel.activeProfile?.id
                 let excluded = Set(excludedURLs)
                 if let episode = playbackCurrentEpisode {
@@ -3093,7 +3098,8 @@ struct ContentView: View {
                         profileId: profileId,
                         excludingURLs: excluded,
                         meta: meta,
-                        allowCinemaCopy: true
+                        allowCinemaCopy: true,
+                        requireCached: cachedOnly
                     )
                 }
                 return await Self.resolveStream(
@@ -3103,7 +3109,8 @@ struct ContentView: View {
                     profileId: profileId,
                     excludingURLs: excluded,
                     meta: meta,
-                    allowCinemaCopy: true
+                    allowCinemaCopy: true,
+                    requireCached: cachedOnly
                 )
             },
             fetchPlaybackSources: isTrailer ? nil : { contentId, type in

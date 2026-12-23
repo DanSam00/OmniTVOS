@@ -8,6 +8,9 @@ import Foundation
 /// the title's own, have seeders when it is a torrent that reports them, and
 /// not be a cinema copy, a promotion or a paywall placeholder. A new episode
 /// that has aired but has no such stream yet stays hidden until one appears.
+/// It must also be cached: in the first hours most copies are torrents the
+/// debrid service has yet to fetch, which play a "downloading" clip instead.
+/// The episode list still opens every source, to start one by hand.
 ///
 /// Two guards against a namesake — Dark Matter (2024) was "available" a day
 /// before its episode aired, through the 2015 series' S02E09:
@@ -56,6 +59,9 @@ final class StreamAvailability: ObservableObject {
 
         /// Out within the last two months, or when unknown.
         var isRecent: Bool { releaseDate.map { Date().timeIntervalSince($0) < 60 * 24 * 3600 } ?? true }
+
+        /// An episode out within the last two months, by its listed date.
+        var isNewEpisode: Bool { season != nil && releaseDate != nil && isRecent }
 
         var baseId: String { String(videoId.split(separator: ":").first ?? "") }
 
@@ -281,7 +287,8 @@ final class StreamAvailability: ObservableObject {
               !SmartPlaybackSelector.isPromotionalStream(stream),
               !SmartPlaybackSelector.isPaywallPlaceholderStream(stream),
               !SmartPlaybackSelector.isCinemaCopy(stream) else { return false }
-        if cachedOnly, !stream.isLikelyCached { return false }
+        if cachedOnly || request.isNewEpisode,
+           !stream.isLikelyCached || stream.isLabelledDebridDownload { return false }
 
         let text = "\(stream.name ?? "") \(stream.description ?? "") \(stream.filename ?? "")"
         // A torrent nobody is sharing never starts.
@@ -402,7 +409,8 @@ final class StreamAvailability: ObservableObject {
     private static var fileURL: URL? {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
             // v2: answers from before the namesake and release-time rules.
-            .appendingPathComponent("stream-availability-v2.json")
+            // v3: from before a new episode needed a cached source.
+            .appendingPathComponent("stream-availability-v3.json")
     }
 
     private static func load() -> [String: Entry] {

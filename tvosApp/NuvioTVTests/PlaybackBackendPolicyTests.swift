@@ -3454,3 +3454,60 @@ final class ClipRuntimeTests: XCTestCase {
         XCTAssertTrue(refused(30))
     }
 }
+
+/// "Torrent is being downloaded to debrid…" clips were reported as expired
+/// links, and the retries opened more uncached torrents.
+final class SourceNotReadyTests: XCTestCase {
+    func testNotReadySourceKeepsToCachedOnes() {
+        for resume in [nil, 0, 0.01] as [Double?] {
+            let plan = PlayerViewModel.slateRecovery(resume: resume, isFirstAttempt: true)
+            XCTAssertTrue(plan.cachedOnly)
+            XCTAssertTrue(plan.reason.contains("only has a short clip"))
+        }
+    }
+
+    func testResumedLinkIsRefreshedOnceFirst() {
+        let first = PlayerViewModel.slateRecovery(resume: 1200, isFirstAttempt: true)
+        XCTAssertFalse(first.cachedOnly)
+        XCTAssertTrue(first.reason.contains("expired"))
+        XCTAssertTrue(PlayerViewModel.slateRecovery(resume: 1200, isFirstAttempt: false).cachedOnly)
+    }
+
+    func testUncachedLabelsAreNotCached() {
+        func cached(_ name: String) -> Bool { StreamQualityTags.parse(name: name, description: nil, filename: nil, url: nil, bingeGroup: nil, addonName: nil).isCached }
+        XCTAssertFalse(cached("Uncached 1080p"))
+        XCTAssertFalse(cached("RD not cached 1080p"))
+        XCTAssertTrue(cached("RD cached 1080p"))
+        XCTAssertTrue(cached("[RD+] 1080p"))
+    }
+}
+
+/// A new episode was offered as ready when every copy was still to be
+/// downloaded by the debrid service.
+@MainActor
+final class NewEpisodeAvailabilityTests: XCTestCase {
+    private func ready(_ name: String, releasedDaysAgo days: Double?, season: Int? = 2) -> Bool {
+        let request = StreamAvailability.Request(
+            type: season == nil ? "movie" : "series", videoId: "tt1:2:9", title: "Stick", year: nil,
+            season: season, episode: season == nil ? nil : 9,
+            releaseDate: days.map { Date().addingTimeInterval(-$0 * 24 * 3600) }
+        )
+        let stream = NuvioStream(
+            url: "https://cdn.example/file.mkv", name: name,
+            description: season == nil ? "Stick 1080p WEB-DL" : "Stick S02E09 1080p WEB-DL", addonName: "Torrentio"
+        )
+        return StreamAvailability.isRealSource(stream, for: request, includeDebrid: true, cachedOnly: false)
+    }
+
+    func testNewEpisodeNeedsACachedSource() {
+        XCTAssertFalse(ready("[TB download] Torrentio 1080p", releasedDaysAgo: 1))
+        XCTAssertFalse(ready("Torrentio 1080p", releasedDaysAgo: 1))
+        XCTAssertTrue(ready("[TB+] Torrentio 1080p", releasedDaysAgo: 1))
+    }
+
+    func testOlderEpisodesAndFilmsAreUnchanged() {
+        XCTAssertTrue(ready("[TB download] Torrentio 1080p", releasedDaysAgo: 200))
+        XCTAssertTrue(ready("[TB download] Torrentio 1080p", releasedDaysAgo: nil))
+        XCTAssertTrue(ready("[TB download] Torrentio 1080p", releasedDaysAgo: 1, season: nil))
+    }
+}
