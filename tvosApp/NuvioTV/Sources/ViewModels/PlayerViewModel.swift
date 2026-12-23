@@ -1349,7 +1349,7 @@ class PlayerViewModel: ObservableObject {
             return (false, "This stream link has expired. Go back and start it again to load a fresh stream.")
         }
         return (true, "This source only has a short clip, not the full video. Your debrid service may still be "
-            + "downloading it, or it isn't the real thing. Try again later, or pick a cached source.")
+            + "downloading it, or it isn't the real thing. Try again later, or pick another source.")
     }
 
     private func surfaceExpiredStreamError() {
@@ -3377,7 +3377,8 @@ class PlayerViewModel: ObservableObject {
             includeDebrid: macSourceIncludesDebrid,
             cachedOnly: macSourceCachedOnly,
             resolutionFilter: macSourceResolution,
-            extraFilter: macSourceExtra
+            extraFilter: macSourceExtra,
+            runtime: activeMeta?.runtime
         )
         macSourcesCache = (key, streams)
         return streams

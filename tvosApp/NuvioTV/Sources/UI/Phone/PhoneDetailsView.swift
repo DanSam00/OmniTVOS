@@ -1223,7 +1223,8 @@ private struct PhoneSourcesSheet: View {
             includeDebrid: includesDebrid,
             cachedOnly: cachedOnly,
             resolutionFilter: resolutionFilter,
-            extraFilter: extraFilter
+            extraFilter: extraFilter,
+            runtime: state.meta?.runtime
         )
         guard isPickingDownload else { return all }
         let debrid = DebridResolver(store: ProfileSettings.current).isEnabled
@@ -1245,7 +1246,8 @@ private struct PhoneSourcesSheet: View {
             selectedAddonId: nil,
             sortOption: sort,
             includeDebrid: DebridResolver(store: store).isEnabled,
-            cachedOnly: cachedOnly
+            cachedOnly: cachedOnly,
+            runtime: state.meta?.runtime
         )
     }
 

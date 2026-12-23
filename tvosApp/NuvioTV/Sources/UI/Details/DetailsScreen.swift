@@ -2071,6 +2071,9 @@ enum SmartPlaybackSelector {
         // the addon") explain it; played, it failed as "[mpv] unrecognized
         // file format".
         candidates = candidates.filter { !isPaywallPlaceholderStream($0.stream) }
+        // Nor a fake, however well its name and "cached" label rank it.
+        let titleMinutes = runtimeMinutes ?? identity?.runtimeMinutes
+        candidates = candidates.filter { !isTooSmallToBeReal($0.stream, runtimeMinutes: titleMinutes) }
         if cachedOnly {
             candidates = candidates.filter { $0.stream.isLikelyCached }
         }
@@ -2196,6 +2199,7 @@ enum SmartPlaybackSelector {
     /// `rankedStreams`). Empty when none can be trusted to be.
     static func identityFiltered(_ streams: [NuvioStream], identity: StreamAvailability.Request?) -> [NuvioStream] {
         guard let identity else { return streams }
+        let streams = streams.filter { !isTooSmallToBeReal($0, runtimeMinutes: identity.runtimeMinutes) }
         let namesake = TitleAmbiguity.cached(for: identity)
         let judged = streams.map {
             ($0, StreamAvailability.identity(of: $0, for: identity, serviceTags: namesake?.serviceTags ?? []))
@@ -2425,6 +2429,35 @@ enum SmartPlaybackSelector {
         let path = components.percentEncodedPath
         return ["http", "https"].contains(scheme) && (path.isEmpty || path == "/")
             && (components.percentEncodedQuery ?? "").isEmpty
+    }
+
+    /// A file too small to be this title: a few minutes of footage under a
+    /// real release's name, posted on release day (a "1080p h264" copy of a
+    /// 47-minute episode in 156 MB). Judged by the bitrate its size gives over
+    /// the listed runtime, against the least a real copy of that resolution
+    /// and codec uses: 279 MB is a real 720p x265 of the same episode. False
+    /// whenever the size or runtime is unknown.
+    static func isTooSmallToBeReal(_ stream: NuvioStream, runtimeMinutes: Int?) -> Bool {
+        // Sold as the episode, but named as a text file: always a fake.
+        if let file = stream.filename?.lowercased(), file.hasPrefix("readme.") { return true }
+        // Short clips have no such floor.
+        guard let runtimeMinutes, runtimeMinutes >= 10 else { return false }
+        let bytes = StreamPickerListBuilder.sizeBytes(for: stream)
+        guard bytes > 0 else { return false }
+        let mbps = Double(bytes) * 8 / Double(runtimeMinutes * 60) / 1_000_000
+        // Most sources end here, before the costly tag parsing.
+        guard mbps < 2 else { return false }
+        let tags = StreamQualityTags.parse(stream: stream)
+        let resolution = tags.resolution > 0 ? tags.resolution : inferredResolution(for: stream)
+        let isEfficient = tags.isHEVC || tags.isAV1
+        let least: Double
+        switch resolution {
+        case 2160...: least = isEfficient ? 1.0 : 2.0
+        case 1080..<2160: least = isEfficient ? 0.5 : 1.0
+        case 720..<1080: least = isEfficient ? 0.3 : 0.5
+        default: least = 0.2
+        }
+        return mbps < least
     }
 
     static func isPromotionalStream(_ stream: NuvioStream) -> Bool {
@@ -2717,7 +2750,8 @@ enum StreamPickerListBuilder {
         includeDebrid: Bool,
         cachedOnly: Bool = false,
         resolutionFilter: StreamResolutionFilter = .any,
-        extraFilter: StreamExtraFilter = .any
+        extraFilter: StreamExtraFilter = .any,
+        runtime: String? = nil
     ) -> [NuvioStream] {
         // Everything playable is listed. The viewer opened this to choose, and
         // the resolution chip above it is how they narrow it down.
@@ -2736,7 +2770,15 @@ enum StreamPickerListBuilder {
             (resolutionFilter == .any || resolutionFilter.matches(resolution: $0.resolution))
                 && extraFilter.matches($0)
         }
-        return sorted(kept, by: sortOption).map(\.stream)
+        let ordered = sorted(kept, by: sortOption).map(\.stream)
+        // Files too small to be the title go last: still there to pick, but
+        // never at the top on the strength of their name.
+        guard let minutes = AutoStreamQuality.runtimeMinutes(runtime) else { return ordered }
+        let tooSmall = Set(ordered.filter {
+            SmartPlaybackSelector.isTooSmallToBeReal($0, runtimeMinutes: minutes)
+        }.map(\.id))
+        guard !tooSmall.isEmpty else { return ordered }
+        return ordered.filter { !tooSmall.contains($0.id) } + ordered.filter { tooSmall.contains($0.id) }
     }
 
     /// Constant-size cache key. Repository revision captures every publication,
@@ -3906,7 +3948,8 @@ struct TvDetailsContent: View {
             includeDebrid: includeDebrid,
             cachedOnly: macCachedOnly,
             resolutionFilter: macResolutionFilter,
-            extraFilter: macExtraFilter
+            extraFilter: macExtraFilter,
+            runtime: uiState.meta?.runtime
         )
         // A class, not `@State`: reading a computed property during a body pass
         // cannot publish state without re-entering the update it is part of.
@@ -7147,7 +7190,8 @@ private struct TvStreamPickerOverlay: View {
             includeDebrid: includeDebrid,
             cachedOnly: cachedOnly,
             resolutionFilter: resolutionFilter,
-            extraFilter: extraFilter
+            extraFilter: extraFilter,
+            runtime: meta.runtime
         )
         displayedStreams = refreshedStreams
         displayedStreamsCacheKey = key

@@ -2901,7 +2901,8 @@ struct ContentView: View {
     private static func fetchSources(
         contentId: String,
         type: String,
-        profileId: String?
+        profileId: String?,
+        runtime: String? = nil
     ) async -> [NuvioStream] {
         // Temporary: opening the player's Sources panel blocks the main thread
         // for ~10s. This says which half — the collect (network plus whatever
@@ -2928,7 +2929,8 @@ struct ContentView: View {
             selectedAddonId: nil,
             sortOption: sortOption,
             includeDebrid: debrid.isEnabled,
-            cachedOnly: cachedOnly
+            cachedOnly: cachedOnly,
+            runtime: runtime
         )
     }
 
@@ -3117,7 +3119,8 @@ struct ContentView: View {
                 await Self.fetchSources(
                     contentId: contentId,
                     type: type,
-                    profileId: profileViewModel.activeProfile?.id
+                    profileId: profileViewModel.activeProfile?.id,
+                    runtime: meta.runtime
                 )
             },
             resolvePlaybackStream: isTrailer ? nil : { stream, contentId, subtitleLine in

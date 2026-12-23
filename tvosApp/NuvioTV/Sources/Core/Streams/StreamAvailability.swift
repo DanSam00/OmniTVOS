@@ -47,6 +47,8 @@ final class StreamAvailability: ObservableObject {
         var episodeTitle: String? = nil
         /// When the episode or film comes out; nothing counts before then.
         var releaseDate: Date? = nil
+        /// The listed length, which a real copy's file size must fit.
+        var runtimeMinutes: Int? = nil
 
         var key: String { "\(type)|\(videoId)" }
 
@@ -147,12 +149,14 @@ final class StreamAvailability: ObservableObject {
                 episode: episode,
                 startYear: year,
                 episodeTitle: isPlaceholder ? nil : title,
-                releaseDate: EpisodeReleasePolicy.releaseDate(for: video?.released)
+                releaseDate: EpisodeReleasePolicy.releaseDate(for: video?.released),
+                runtimeMinutes: AutoStreamQuality.runtimeMinutes(meta.runtime)
             )
         }
         return Request(
             type: "movie", videoId: meta.id, title: meta.name, year: year, season: nil, episode: nil,
-            releaseDate: EpisodeReleasePolicy.releaseDate(for: meta.released)
+            releaseDate: EpisodeReleasePolicy.releaseDate(for: meta.released),
+            runtimeMinutes: AutoStreamQuality.runtimeMinutes(meta.runtime)
         )
     }
 
@@ -286,7 +290,8 @@ final class StreamAvailability: ObservableObject {
         guard SmartPlaybackSelector.isPlatformPlaybackCompatible(stream),
               !SmartPlaybackSelector.isPromotionalStream(stream),
               !SmartPlaybackSelector.isPaywallPlaceholderStream(stream),
-              !SmartPlaybackSelector.isCinemaCopy(stream) else { return false }
+              !SmartPlaybackSelector.isCinemaCopy(stream),
+              !SmartPlaybackSelector.isTooSmallToBeReal(stream, runtimeMinutes: request.runtimeMinutes) else { return false }
         if cachedOnly || request.isNewEpisode,
            !stream.isLikelyCached || stream.isLabelledDebridDownload { return false }
 
@@ -410,7 +415,8 @@ final class StreamAvailability: ObservableObject {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
             // v2: answers from before the namesake and release-time rules.
             // v3: from before a new episode needed a cached source.
-            .appendingPathComponent("stream-availability-v3.json")
+            // v4: from before files too small to be real were left out.
+            .appendingPathComponent("stream-availability-v4.json")
     }
 
     private static func load() -> [String: Entry] {

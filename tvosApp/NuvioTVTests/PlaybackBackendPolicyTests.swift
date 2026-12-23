@@ -3511,3 +3511,48 @@ final class NewEpisodeAvailabilityTests: XCTestCase {
         XCTAssertTrue(ready("[TB download] Torrentio 1080p", releasedDaysAgo: 1, season: nil))
     }
 }
+
+/// Real listings for Bad Monkey S02E04 (47 min) and Stick S02E09 (33 min) on
+/// release day: fakes of a few minutes were ranked first as cached 1080p.
+@MainActor
+final class FakeSourceSizeTests: XCTestCase {
+    private func stream(_ release: String, _ size: String, file: String? = nil) -> NuvioStream {
+        NuvioStream(url: "https://cdn.example/\(release)-\(size)-\(file ?? "").mkv", name: "[TB+] Torrentio",
+                    description: "\(release)\n💾 \(size)", addonName: "Torrentio", filename: file ?? "\(release).mkv")
+    }
+    private func fake(_ release: String, _ size: String, _ minutes: Int?, file: String? = nil) -> Bool {
+        SmartPlaybackSelector.isTooSmallToBeReal(stream(release, size, file: file), runtimeMinutes: minutes)
+    }
+
+    func testFakesAreCaughtAndRealCopiesKept() {
+        XCTAssertTrue(fake("Bad.Monkey.S02E04.1080p.WEB.h264-NTb", "155.53 MB", 47))
+        XCTAssertTrue(fake("Bad.Monkey.S02E04.1080p.WEB.h264-ETHEL", "274.82 MB", 47))
+        XCTAssertTrue(fake("Bad.Monkey.S02E04.1080p.WEB.h264-NTb", "3.2 GB", 47, file: "readme.mkv"))
+        XCTAssertFalse(fake("Bad.Monkey.S02E04.720p.10bit.WEBRip.2CH.x265.HEVC-PSA", "279.21 MB", 47))
+        XCTAssertFalse(fake("Bad.Monkey.S02E04.480p.x264-mSD", "381.92 MB", 47))
+        XCTAssertFalse(fake("Bad.Monkey.S02E04.720p.x264-FENiX", "594.01 MB", 47))
+        XCTAssertFalse(fake("Bad.Monkey.S02E04.1080p.AV1.10bit-MeGusta", "522.17 MB", 47))
+        XCTAssertFalse(fake("Bad.Monkey.S02E04.XviD-AFG", "511.96 MB", 47))
+        XCTAssertFalse(fake("Stick.S02E09.480p.x264-mSD", "331.15 MB", 33))
+        XCTAssertFalse(fake("Clip.1080p.h264", "155 MB", 3), "a real short clip")
+        XCTAssertFalse(fake("Bad.Monkey.S02E04.1080p.WEB.h264-NTb", "155.53 MB", nil), "unknown runtime")
+    }
+
+    func testPicksAndListsPreferTheRealCopy() {
+        let fakeCopy = stream("Bad.Monkey.S02E04.1080p.WEB.h264-NTb", "155.53 MB")
+        let real = stream("Bad.Monkey.S02E04.1080p.HEVC.x265-MeGusta", "667.58 MB")
+        let ranked = SmartPlaybackSelector.rankedStreams(
+            from: [fakeCopy, real], qualityPreference: "1080p", subtitleLanguages: [],
+            shouldMatchSubtitles: false, runtimeMinutes: 47)
+        XCTAssertEqual(ranked.map(\.id), [real.id])
+        let listed = StreamPickerListBuilder.displayedStreams(
+            streams: [fakeCopy, real], groups: [], selectedAddonId: nil, sortOption: .quality,
+            includeDebrid: true, runtime: "47 min")
+        XCTAssertEqual(listed.map(\.id), [real.id, fakeCopy.id])
+        let request = StreamAvailability.Request(
+            type: "series", videoId: "tt15203646:2:4", title: "Bad Monkey", year: nil, season: 2, episode: 4,
+            releaseDate: Date().addingTimeInterval(-3600), runtimeMinutes: 47)
+        XCTAssertFalse(StreamAvailability.isRealSource(fakeCopy, for: request, includeDebrid: true, cachedOnly: false))
+        XCTAssertTrue(StreamAvailability.isRealSource(real, for: request, includeDebrid: true, cachedOnly: false))
+    }
+}
