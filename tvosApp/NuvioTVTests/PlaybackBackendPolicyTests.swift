@@ -3352,6 +3352,33 @@ final class PlaceholderStreamTests: XCTestCase {
         let real = stream("https://cdn.example.to/live/index.m3u8", "CDN 1 1080p")
         XCTAssertEqual(SmartPlaybackSelector.playableStreams(from: [notice, real]).map(\.url), [real.url])
     }
+
+    /// Watch Next's suggestions were played one after another as failed sources.
+    func testLinksToOtherPagesAreNeverPlayed() {
+        func link(_ url: String, external: Bool? = true) -> NuvioStream {
+            NuvioStream(url: url, name: "Another show 1080p", description: nil, addonName: "Links", isExternalLink: external)
+        }
+        let title = link("stremio:///detail/series/tt0000001")
+        let page = link("https://www.example.net/title/123")
+        let file = link("https://cdn.example.net/a/film.mkv?token=1")
+        let real = link("https://cdn.example.net/resolve/abc", external: nil)
+        XCTAssertTrue(title.isLinkElsewhere)
+        XCTAssertTrue(link("stremio:///detail/series/tt0000001", external: nil).isLinkElsewhere)
+        XCTAssertTrue(page.isLinkElsewhere)
+        XCTAssertFalse(file.isLinkElsewhere)
+        XCTAssertFalse(real.isLinkElsewhere)
+
+        func ranked(_ streams: [NuvioStream]) -> [String?] {
+            SmartPlaybackSelector.rankedStreams(
+                from: streams, qualityPreference: "1080p", subtitleLanguages: [], shouldMatchSubtitles: false
+            ).map(\.url)
+        }
+        XCTAssertEqual(ranked([title, page, real]), [real.url])
+        XCTAssertTrue(ranked([title, page]).isEmpty)
+        XCTAssertEqual(SmartPlaybackSelector.identityFiltered([title, real], identity: nil).map(\.url), [real.url])
+        XCTAssertEqual(
+            SmartPlaybackSelector.playableStreams(from: [title, real], applyQualityFloor: false).map(\.url), [real.url])
+    }
 }
 
 /// Football folders' competitions, shared by the iPhone's chips and the Apple

@@ -671,12 +671,7 @@ struct DetailsScreen: View {
         if SmartPlaybackSelector.isPaywallPlaceholderStream(stream) {
             // Not a link: an add-on's notice. Say it, and stay on the list.
             isPreparingPlayback = false
-            let title = stream.name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            placeholderNotice = (
-                title: title.isEmpty ? L10n.string("stream_placeholder_title", fallback: "Not a playable source") : title,
-                message: stream.description?.trimmingCharacters(in: .whitespacesAndNewlines)
-                    ?? L10n.string("stream_placeholder_message", fallback: "This add-on listed a notice, not a stream.")
-            )
+            placeholderNotice = SmartPlaybackSelector.placeholderNotice(for: stream)
             return
         }
         LastStreamQualityStore.save(metaId: meta.id, stream: stream)
@@ -2198,10 +2193,12 @@ enum SmartPlaybackSelector {
     /// The streams that are this title rather than a namesake's (see
     /// `rankedStreams`). Empty when none can be trusted to be.
     static func identityFiltered(_ streams: [NuvioStream], identity: StreamAvailability.Request?) -> [NuvioStream] {
+        // Every caller picks for the viewer: never a notice or a link.
+        let streams = streams.filter { !isPaywallPlaceholderStream($0) }
         guard let identity else { return streams }
-        let streams = streams.filter { !isTooSmallToBeReal($0, runtimeMinutes: identity.runtimeMinutes) }
+        let real = streams.filter { !isTooSmallToBeReal($0, runtimeMinutes: identity.runtimeMinutes) }
         let namesake = TitleAmbiguity.cached(for: identity)
-        let judged = streams.map {
+        let judged = real.map {
             ($0, StreamAvailability.identity(of: $0, for: identity, serviceTags: namesake?.serviceTags ?? []))
         }
         let fitting = judged.filter { !$0.1.contradicts }
@@ -2401,6 +2398,7 @@ enum SmartPlaybackSelector {
     /// set. Ranking on quality alone therefore surfaced an unplayable 4K
     /// placeholder and buried the one stream that worked.
     static func isPaywallPlaceholderStream(_ stream: NuvioStream) -> Bool {
+        if stream.isLinkElsewhere { return true }
         let label = [stream.name, stream.description]
             .compactMap { $0 }
             .joined(separator: " ")
@@ -2429,6 +2427,20 @@ enum SmartPlaybackSelector {
         let path = components.percentEncodedPath
         return ["http", "https"].contains(scheme) && (path.isEmpty || path == "/")
             && (components.percentEncodedQuery ?? "").isEmpty
+    }
+
+    /// What to tell a viewer who picks one: the add-on's own words, or that
+    /// it's a link.
+    static func placeholderNotice(for stream: NuvioStream) -> (title: String, message: String) {
+        let title = stream.name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let words = stream.description?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let fallback = stream.isLinkElsewhere
+            ? L10n.string("stream_link_message", fallback: "This add-on listed a link to another page, not a video.")
+            : L10n.string("stream_placeholder_message", fallback: "This add-on listed a notice, not a stream.")
+        return (
+            title: title.isEmpty ? L10n.string("stream_placeholder_title", fallback: "Not a playable source") : title,
+            message: stream.isLinkElsewhere || words.isEmpty ? fallback : words
+        )
     }
 
     /// A file too small to be this title: a few minutes of footage under a

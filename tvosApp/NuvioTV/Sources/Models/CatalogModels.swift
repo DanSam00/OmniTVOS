@@ -977,6 +977,21 @@ struct NuvioStream: Identifiable, Codable {
         (url?.isEmpty ?? true) && (infoHash?.isEmpty == false)
     }
 
+    /// A link to somewhere else, listed among the sources: another title's page
+    /// (Watch Next's `stremio:///detail/…` suggestions) or a service's web page
+    /// (WatchHub). Opened as video it only fails. An `externalUrl` that names a
+    /// media file is still a stream.
+    var isLinkElsewhere: Bool {
+        guard let raw = url?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return false }
+        let scheme = raw.prefix { $0 != ":" }.lowercased()
+        if ["stremio", "nuvio", "omni"].contains(scheme) { return true }
+        guard isExternalLink == true else { return false }
+        let mediaTypes: Set<String> = [
+            "m3u8", "mpd", "mp4", "m4v", "mkv", "mov", "avi", "webm", "ts", "m2ts", "flv", "wmv", "mpg", "mpeg"
+        ]
+        return !mediaTypes.contains(URLComponents(string: raw)?.path.split(separator: ".").last?.lowercased() ?? "")
+    }
+
     /// True when the stream is known or strongly labeled as debrid-cached.
     var isLikelyCached: Bool {
         StreamQualityTags.parse(stream: self).isCached

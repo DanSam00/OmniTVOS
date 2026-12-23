@@ -20,6 +20,8 @@ struct PhoneDetailsView: View {
     @State private var selectedSeason: Int?
     @State private var pickerEpisode: NuvioVideo?
     @State private var isSourcesPresented = false
+    /// An add-on's notice or link, picked from the sources: said, not played.
+    @State private var placeholderNotice: (title: String, message: String)?
     @State private var isResolvingDebrid = false
     /// Play was pressed: the best source for the connection plays as soon
     /// as one is found (Smart Stream Selection), the list otherwise.
@@ -143,7 +145,9 @@ struct PhoneDetailsView: View {
                     downloadEpisode: downloadEpisode,
                     onRefresh: { prepareStreams(meta: meta, episode: pickerEpisode, force: true) },
                     onSelect: { stream in
-                        if isPickingDownload {
+                        if SmartPlaybackSelector.isPaywallPlaceholderStream(stream) {
+                            placeholderNotice = SmartPlaybackSelector.placeholderNotice(for: stream)
+                        } else if isPickingDownload {
                             isSourcesPresented = false
                             startDownload(meta: meta, stream: stream, episode: downloadEpisode)
                         } else {
@@ -151,6 +155,14 @@ struct PhoneDetailsView: View {
                         }
                     }
                 )
+                .alert(
+                    placeholderNotice?.title ?? "",
+                    isPresented: Binding(get: { placeholderNotice != nil }, set: { if !$0 { placeholderNotice = nil } })
+                ) {
+                    Button(L10n.string("action_ok", fallback: "OK"), role: .cancel) { placeholderNotice = nil }
+                } message: {
+                    Text(placeholderNotice?.message ?? "")
+                }
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
             }

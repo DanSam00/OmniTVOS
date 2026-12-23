@@ -2937,6 +2937,7 @@ struct ContentView: View {
         subtitleLine: String,
         profileId: String?
     ) async -> PreparedNextStream? {
+        guard !SmartPlaybackSelector.isPaywallPlaceholderStream(stream) else { return nil }
         let store = ProfileSettings.store(for: profileId)
         let debrid = DebridResolver(store: store)
         let (season, episode) = seasonEpisode(fromContentId: contentId)
