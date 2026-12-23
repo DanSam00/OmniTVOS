@@ -538,3 +538,117 @@ enum TitleAmbiguity {
         return (try? JSONDecoder().decode(ShowRecord.self, from: data))?.network
     }
 }
+
+/// The clip a debrid add-on plays in place of a video it can't give, named by
+/// the file its link redirects to ("downloading_v3.mp4").
+enum StandInClip: Equatable {
+    case downloading, lowSeeds, failed, copyright, accountAccess, accountLimit
+
+    init?(fileName: String) {
+        let name = fileName.lowercased()
+        // Whole names only, version aside: a real release can hold these words.
+        guard name.range(of: #"^[a-z_]+?(_v\d+)?\.mp4$"#, options: .regularExpression) != nil else { return nil }
+        let stem = name.replacingOccurrences(of: #"(_v\d+)?\.mp4$"#, with: "", options: .regularExpression)
+        switch stem {
+        case "downloading": self = .downloading
+        case "failed_opening": self = .lowSeeds
+        case "failed_infringement": self = .copyright
+        case "failed_access", "blocked_access": self = .accountAccess
+        case "limits_exceeded": self = .accountLimit
+        case let other where other.hasPrefix("failed_"): self = .failed
+        default: return nil
+        }
+    }
+
+    /// True of the account rather than this source: another would do the same.
+    var isAccountProblem: Bool { self == .accountAccess || self == .accountLimit }
+
+    var message: String {
+        switch self {
+        case .downloading:
+            return "Your debrid service is still downloading this source. Try it again in a few minutes, or pick another."
+        case .lowSeeds:
+            return "Your debrid service couldn't fetch this source: too few people are sharing it. Pick another."
+        case .failed:
+            return "Your debrid service couldn't fetch this source. Pick another."
+        case .copyright:
+            return "Your debrid service has blocked this source over copyright. Pick another."
+        case .accountAccess:
+            return "Your debrid service refused access. Check that your subscription is active and that its key in the add-on is right."
+        case .accountLimit:
+            return "You've reached a limit on your debrid service. Let its downloads finish or remove some, then try again."
+        }
+    }
+
+    /// Asks the link where it leads, without following it or reading any video.
+    static func identify(url raw: String, headers: [String: String]) async -> StandInClip? {
+        guard let url = URL(string: raw), ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return nil }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 6)
+        for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
+        request.setValue("bytes=0-0", forHTTPHeaderField: "Range")
+        guard let (bytes, response) = try? await URLSession.shared.bytes(for: request, delegate: RedirectStopper()) else {
+            return nil
+        }
+        bytes.task.cancel()
+        guard let location = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Location"),
+              let target = URL(string: location, relativeTo: url) else { return nil }
+        return StandInClip(fileName: target.lastPathComponent)
+    }
+
+    private final class RedirectStopper: NSObject, URLSessionTaskDelegate {
+        func urlSession(
+            _ session: URLSession, task: URLSessionTask,
+            willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+            completionHandler: @escaping (URLRequest?) -> Void
+        ) {
+            completionHandler(nil)
+        }
+    }
+}
+
+/// Sources that played a stand-in clip lately. Picks made for the viewer skip
+/// them, also after the title is reopened; the viewer's own picks don't. Kept
+/// in memory only: the links carry account keys.
+final class RecentSourceFailures: @unchecked Sendable {
+    static let shared = RecentSourceFailures()
+
+    static let failedLifetime: TimeInterval = 30 * 60
+    /// A download may be done in minutes.
+    static let downloadingLifetime: TimeInterval = 5 * 60
+
+    private let lock = NSLock()
+    private var expiries: [String: Date] = [:]
+    private var handPicked: String?
+
+    func note(_ url: String, clip: StandInClip?, now: Date = Date()) {
+        if clip?.isAccountProblem == true { return }
+        let lifetime = clip == .downloading ? Self.downloadingLifetime : Self.failedLifetime
+        lock.withLock { expiries[Self.key(url)] = now.addingTimeInterval(lifetime) }
+    }
+
+    func forget(_ url: String) {
+        lock.withLock { _ = expiries.removeValue(forKey: Self.key(url)) }
+    }
+
+    func contains(_ stream: NuvioStream, now: Date = Date()) -> Bool {
+        guard let url = stream.url, !url.isEmpty else { return false }
+        return lock.withLock {
+            guard !expiries.isEmpty, let expiry = expiries[Self.key(url)] else { return false }
+            return expiry > now
+        }
+    }
+
+    /// The viewer chose this one from a list.
+    func noteHandPicked(_ stream: NuvioStream) {
+        lock.withLock { handPicked = stream.url.map(Self.key) }
+    }
+
+    func isHandPicked(_ url: String) -> Bool {
+        lock.withLock { handPicked == Self.key(url) }
+    }
+
+    private static func key(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return URL(string: trimmed)?.absoluteString ?? trimmed
+    }
+}

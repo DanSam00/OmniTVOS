@@ -151,6 +151,7 @@ struct PhoneDetailsView: View {
                             isSourcesPresented = false
                             startDownload(meta: meta, stream: stream, episode: downloadEpisode)
                         } else {
+                            RecentSourceFailures.shared.noteHandPicked(stream)
                             play(stream, meta: meta)
                         }
                     }

@@ -401,8 +401,12 @@ class PlayerViewModel: ObservableObject {
     /// download on the viewer's debrid account.
     private var failoverCachedOnly = false
 
+    /// Why the first source tried couldn't play, for when no other can either.
+    private var standInReason: String?
+
     private func forgetFailedSources() {
         failedStreamURLs.removeAll()
+        standInReason = nil
         failoverCachedOnly = false
     }
 
@@ -1332,10 +1336,43 @@ class PlayerViewModel: ObservableObject {
     /// stream for the current title (excluding URLs already tried) and reloads
     /// at the last known position.
     private func recoverExpiredStream() {
-        if let url = activeStreamURL { failedStreamURLs.insert(url) }
+        guard let url = activeStreamURL else { return recover(from: nil) }
+        failedStreamURLs.insert(url)
+        // Holds off the poll while the link is asked what its clip was.
+        isReloadingStream = true
+        status = .buffering
+        let headers = activeHTTPHeaders
+        Task { @MainActor [weak self] in
+            let clip = await StandInClip.identify(url: url, headers: headers)
+            RecentSourceFailures.shared.note(url, clip: clip)
+            guard let self, !self.didShutdown, self.activeStreamURL == url else { return }
+            self.isReloadingStream = false
+            // The viewer has moved on to another source or episode meanwhile.
+            guard !self.isSwitchingSource, !self.isAdvancingEpisode else { return }
+            #if os(macOS)
+            MacDiagnostics.log("player.standin clip=\(clip.map { "\($0)" } ?? "unknown")")
+            #endif
+            self.recover(from: clip)
+        }
+    }
+
+    private func recover(from clip: StandInClip?) {
         let plan = Self.slateRecovery(resume: pendingResumeSeconds, isFirstAttempt: reloadAttempts == 0)
-        failoverCachedOnly = failoverCachedOnly || plan.cachedOnly
-        attemptFailover(reason: plan.reason, toast: nil)
+        let handPicked = activeStreamURL.map(RecentSourceFailures.shared.isHandPicked) ?? false
+        if let clip, Self.stopsAt(clip, handPicked: handPicked) {
+            surfaceSourceError(clip.message)
+            return
+        }
+        failoverCachedOnly = failoverCachedOnly || plan.cachedOnly || clip != nil
+        let reason = standInReason ?? clip?.message ?? plan.reason
+        if clip != nil { standInReason = reason }
+        attemptFailover(reason: reason, toast: nil)
+    }
+
+    /// Whether to say what the clip means rather than try another source: the
+    /// viewer chose one that is still downloading, or every source would fail.
+    nonisolated static func stopsAt(_ clip: StandInClip, handPicked: Bool) -> Bool {
+        clip.isAccountProblem || (clip == .downloading && handPicked)
     }
 
     /// What a short stand-in clip means. Resuming part-way, the saved link may
@@ -1352,7 +1389,7 @@ class PlayerViewModel: ObservableObject {
             + "downloading it, or it isn't the real thing. Try again later, or pick another source.")
     }
 
-    private func surfaceExpiredStreamError() {
+    private func surfaceSourceError(_ message: String) {
         isReloadingStream = false
         isFailingOver = false
         isSwitchingSource = false
@@ -1362,7 +1399,7 @@ class PlayerViewModel: ObservableObject {
         autoHiddenNextEpisodeCard = false
         nextEpisodeAutoHideDeadline = nil
         nextEpisodeAutoPlayDeadline = nil
-        status = .error("This stream link has expired. Go back and start it again to load a fresh stream.")
+        status = .error(message)
     }
 
     // MARK: Load timeout watchdog
@@ -1940,6 +1977,7 @@ class PlayerViewModel: ObservableObject {
            !didDetectReplacementStream {
             reloadAttempts = 0
             forgetFailedSources()
+            if let url = activeStreamURL { RecentSourceFailures.shared.forget(url) }
         }
 
         // Long, repeated stalls on one source: move to a smaller one.
@@ -3598,6 +3636,7 @@ class PlayerViewModel: ObservableObject {
             ?? (time.current > 10 ? time.current : nil)
         let subtitleLine = panelSourceSubtitleLine
         activeSourceStream = stream
+        RecentSourceFailures.shared.noteHandPicked(stream)
         beginSourceSwitch(message: "Switching source…")
         // Drop the panel now, not after the resolve: it covers the whole screen,
         // so leaving it up hides the spinner for the entire round trip.

@@ -193,6 +193,7 @@ struct DetailsScreen: View {
                         PlaybackStartupTiming.start(title: meta.name)
                         isStreamPickerPresented = false
                         isPreparingPlayback = true
+                        RecentSourceFailures.shared.noteHandPicked(stream)
                         playStream(stream, meta: meta, player: player)
                     },
                     streamsSubtitle: macStreamsSubtitle,
@@ -301,6 +302,7 @@ struct DetailsScreen: View {
                         PlaybackStartupTiming.start(title: meta.name)
                         isStreamPickerPresented = false
                         isPreparingPlayback = true
+                        RecentSourceFailures.shared.noteHandPicked(stream)
                         playStream(stream, meta: meta, player: player)
                     },
                     onDismiss: {
@@ -2069,6 +2071,8 @@ enum SmartPlaybackSelector {
         // Nor a fake, however well its name and "cached" label rank it.
         let titleMinutes = runtimeMinutes ?? identity?.runtimeMinutes
         candidates = candidates.filter { !isTooSmallToBeReal($0.stream, runtimeMinutes: titleMinutes) }
+        // Nor one that just played a "failed" or "still downloading" clip.
+        candidates = candidates.filter { !RecentSourceFailures.shared.contains($0.stream) }
         if cachedOnly {
             candidates = candidates.filter { $0.stream.isLikelyCached }
         }
@@ -2193,8 +2197,9 @@ enum SmartPlaybackSelector {
     /// The streams that are this title rather than a namesake's (see
     /// `rankedStreams`). Empty when none can be trusted to be.
     static func identityFiltered(_ streams: [NuvioStream], identity: StreamAvailability.Request?) -> [NuvioStream] {
-        // Every caller picks for the viewer: never a notice or a link.
-        let streams = streams.filter { !isPaywallPlaceholderStream($0) }
+        // Every caller picks for the viewer: never a notice, a link or a
+        // source that has just failed.
+        let streams = streams.filter { !isPaywallPlaceholderStream($0) && !RecentSourceFailures.shared.contains($0) }
         guard let identity else { return streams }
         let real = streams.filter { !isTooSmallToBeReal($0, runtimeMinutes: identity.runtimeMinutes) }
         let namesake = TitleAmbiguity.cached(for: identity)

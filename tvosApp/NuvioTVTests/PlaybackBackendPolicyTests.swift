@@ -3617,3 +3617,57 @@ final class PlaybackWakeLockTests: XCTestCase {
         XCTAssertFalse(PlaybackWakeLock.isHeld)
     }
 }
+
+/// Stick S02E09 on release day: 13 sources gave a 30-second clip, and the one
+/// labelled cached was retried after every pick though it had failed.
+@MainActor
+final class StandInClipTests: XCTestCase {
+    private func stream(_ url: String, _ name: String = "[TB+] Torrentio 1080p") -> NuvioStream {
+        NuvioStream(url: url, name: name, description: "Show S02E09 1080p WEB-DL", addonName: "Torrentio")
+    }
+
+    func testClipIsKnownByItsFileName() {
+        XCTAssertEqual(StandInClip(fileName: "downloading_v3.mp4"), .downloading)
+        XCTAssertEqual(StandInClip(fileName: "failed_opening_v3.mp4"), .lowSeeds)
+        XCTAssertEqual(StandInClip(fileName: "failed_unexpected.mp4"), .failed)
+        XCTAssertEqual(StandInClip(fileName: "limits_exceeded_v2.mp4"), .accountLimit)
+        for real in ["Downloading.Nancy.2008.1080p.mp4", "downloading_nancy.mp4", "movie.mp4", "downloading_v3.mkv", ""] {
+            XCTAssertNil(StandInClip(fileName: real), real)
+        }
+    }
+
+    func testOnlyAChosenDownloadOrAnAccountProblemStops() {
+        XCTAssertTrue(PlayerViewModel.stopsAt(.downloading, handPicked: true))
+        XCTAssertFalse(PlayerViewModel.stopsAt(.downloading, handPicked: false))
+        XCTAssertFalse(PlayerViewModel.stopsAt(.lowSeeds, handPicked: true))
+        XCTAssertTrue(PlayerViewModel.stopsAt(.accountLimit, handPicked: false))
+    }
+
+    func testFailuresLapseAndAccountProblemsAreNotTheSources() {
+        let failures = RecentSourceFailures(), now = Date()
+        let bad = stream("https://cdn.example/bad"), slow = stream("https://cdn.example/slow"), ok = stream("https://cdn.example/ok")
+        failures.note(bad.url!, clip: .lowSeeds, now: now)
+        failures.note(slow.url!, clip: .downloading, now: now)
+        failures.note(ok.url!, clip: .accountLimit, now: now)
+        XCTAssertTrue(failures.contains(bad, now: now))
+        XCTAssertTrue(failures.contains(slow, now: now))
+        XCTAssertFalse(failures.contains(ok, now: now))
+        XCTAssertTrue(failures.contains(bad, now: now.addingTimeInterval(6 * 60)))
+        XCTAssertFalse(failures.contains(slow, now: now.addingTimeInterval(6 * 60)))
+        XCTAssertFalse(failures.contains(bad, now: now.addingTimeInterval(31 * 60)))
+        failures.forget(bad.url!)
+        XCTAssertFalse(failures.contains(bad, now: now))
+    }
+
+    func testAutomaticPicksSkipAFailedSourceButTheListKeepsIt() {
+        let bad = stream("https://cdn.example/standin-bad"), next = stream("https://cdn.example/standin-next")
+        RecentSourceFailures.shared.note(bad.url!, clip: .lowSeeds)
+        defer { RecentSourceFailures.shared.forget(bad.url!) }
+        let ranked = SmartPlaybackSelector.rankedStreams(
+            from: [bad, next], qualityPreference: "1080p", subtitleLanguages: [], shouldMatchSubtitles: false
+        )
+        XCTAssertEqual(ranked.map(\.url), [next.url])
+        XCTAssertEqual(SmartPlaybackSelector.identityFiltered([bad, next], identity: nil).map(\.url), [next.url])
+        XCTAssertEqual(SmartPlaybackSelector.playableStreams(from: [bad, next], applyQualityFloor: false).count, 2)
+    }
+}
