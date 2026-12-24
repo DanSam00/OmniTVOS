@@ -1236,6 +1236,11 @@ struct ContinueWatchingItem: Identifiable, Codable {
     }
     /// Has a known air time still ahead.
     var isAwaitingAirTime: Bool { airTime.map { $0 > Date() } ?? false }
+    /// An episode with nothing to play yet: buttons open its page instead.
+    /// Out today counts as out, unless its exact time is known and still ahead.
+    var isStillToAir: Bool {
+        isUpNextEntry && !hasAired && (!isAiringToday || isAwaitingAirTime)
+    }
     /// What the badge counts down to on the day: a timed episode's air time,
     /// or a match's kick-off.
     var badgeCountdown: BadgeCountdown? {
@@ -1547,11 +1552,7 @@ struct ContinueWatchingItem: Identifiable, Codable {
 /// its air date so a returning show surfaces the day it returns instead of at
 /// the age of the episode that seeded it.
 enum ContinueWatchingSortPolicy {
-    /// Still to air. Out today counts as out, unless its exact time is
-    /// known and still ahead.
-    static func isUpcomingItem(_ item: ContinueWatchingItem) -> Bool {
-        item.isUpNextEntry && !item.hasAired && (!item.isAiringToday || item.isAwaitingAirTime)
-    }
+    static func isUpcomingItem(_ item: ContinueWatchingItem) -> Bool { item.isStillToAir }
 
     /// The row in the order the viewer reads it, whatever the sort chosen:
     ///

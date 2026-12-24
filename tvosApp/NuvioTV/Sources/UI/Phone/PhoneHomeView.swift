@@ -782,7 +782,7 @@ struct PhoneHomeView: View {
                     ForEach(loader.continueWatching, id: \.meta.id) { item in
                         Button {
                             // Unaired Up Next has nothing to play yet: open it.
-                            if item.isUpNextEntry && !item.hasAired && !item.isAiringToday {
+                            if item.isStillToAir {
                                 onOpenDetails(item.meta)
                             } else {
                                 onResume(item)
@@ -799,8 +799,10 @@ struct PhoneHomeView: View {
 
     @ViewBuilder
     private func continueWatchingMenu(_ item: ContinueWatchingItem) -> some View {
-        Button { onResume(item) } label: { Label("Resume", systemImage: "play.fill") }
-        Button { onStartOver(item) } label: { Label("Start Over", systemImage: "gobackward") }
+        if !item.isStillToAir {
+            Button { onResume(item) } label: { Label("Resume", systemImage: "play.fill") }
+            Button { onStartOver(item) } label: { Label("Start Over", systemImage: "gobackward") }
+        }
         Button { onOpenDetails(item.meta) } label: { Label("Details", systemImage: "info.circle") }
         Button { ContinueWatchingActions.markWatched(item) } label: {
             Label("Mark as Watched", systemImage: "checkmark.circle")
@@ -1176,7 +1178,7 @@ private struct PhoneHeroSlideView: View {
     private var isUnaired: Bool {
         guard case .resume(let item) = slide else { return false }
         if item.isFixture { return !item.isFixtureLive }
-        return item.isUpNextEntry && !item.hasAired && !item.isAiringToday
+        return item.isStillToAir
     }
 
     private var playTitle: String {

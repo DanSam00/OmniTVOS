@@ -2809,6 +2809,25 @@ final class ContinueWatchingDismissStoreTests: XCTestCase {
         XCTAssertTrue(item.hasAired)
     }
 
+    /// Home's buttons offer playback only for an episode that is out.
+    func testOnlyAnUnairedNextEpisodeIsStillToAir() {
+        func item(_ released: String, isUpNext: Bool = true) -> ContinueWatchingItem {
+            makeSortItem(id: "show", lastWatchedAt: Date(), released: released, isUpNext: isUpNext)
+        }
+        XCTAssertTrue(item(isoDay(daysFromToday: 6)).isStillToAir)
+        XCTAssertTrue(item(isoDay(daysFromToday: 6) + "T08:00:00.000Z").isStillToAir)
+        XCTAssertFalse(item(isoDay(daysAgo: 1)).isStillToAir)
+        XCTAssertFalse(item(isoDay(daysAgo: 0)).isStillToAir)
+        // Already part-watched: resumable whatever its listed date.
+        XCTAssertFalse(item(isoDay(daysFromToday: 6), isUpNext: false).isStillToAir)
+
+        var today = item(isoDay(daysAgo: 0))
+        today.airTime = Date().addingTimeInterval(3_600)
+        XCTAssertTrue(today.isStillToAir)
+        today.airTime = Date().addingTimeInterval(-60)
+        XCTAssertFalse(today.isStillToAir)
+    }
+
     func testUpcomingSortUsesCorrectedEpisodeGuideDateOverStaleStoredDate() {
         let correctedDate = isoDay(daysFromToday: 4)
         let correctedMeta = makeMeta(id: "corrected", type: "series", videos: [

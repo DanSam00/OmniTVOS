@@ -1478,6 +1478,14 @@ struct ContentView: View {
         let item = RemoteTrackingState.isProgressSourceAuthenticated
             ? (TraktProgressService.currentContinueWatchingItem(for: item.meta) ?? item)
             : item
+        // Not out yet, wherever it was started from (the Top Shelf and widgets
+        // too): searching for it can only find mislabelled copies.
+        if item.isStillToAir {
+            withAnimation(.easeInOut(duration: 0.28)) {
+                openDetailsRoot(id: item.meta.id, type: item.meta.type)
+            }
+            return
+        }
         let context = Self.episodeContext(for: item)
         playbackEpisodes = context.episodes
         playbackCurrentEpisode = context.current
@@ -5532,6 +5540,8 @@ struct TVHomeView: View {
                                 onSelect: { item in
                                     if item.cardKind == NSFWVisibility.toggleCardID {
                                         NSFWVisibility.shared.showsInContinueWatching.toggle()
+                                    } else if item.isStillToAir {
+                                        navigateToDetailsFromHome(id: item.meta.id, type: item.meta.type)
                                     } else {
                                         onResumePlayback(item)
                                     }
@@ -5886,7 +5896,7 @@ struct TVHomeView: View {
                                                     } else if (section.id == TVHomeSection.continueWatchingId || section.id == TVHomeSection.upcomingId),
                                                         let item = continueWatchingByMetaId[meta.id]
                                                     {
-                                                        if item.isUpNextEntry && !item.hasAired && !item.isAiringToday {
+                                                        if item.isStillToAir {
                                                             let cardKey = "\(section.id)\u{1}\(meta.id)"
                                                             navigateToDetailsFromHome(
                                                                 id: meta.id,
@@ -6642,7 +6652,7 @@ struct TVHomeView: View {
                                 if meta.id == NSFWVisibility.toggleCardID {
                                     NSFWVisibility.shared.showsInContinueWatching.toggle()
                                 } else if let item = continueWatchingByMetaId[meta.id] {
-                                    if item.isUpNextEntry && !item.hasAired && !item.isAiringToday {
+                                    if item.isStillToAir {
                                         let cardKey = "\(section.id)\u{1}\(meta.id)"
                                         navigateToDetailsFromHome(
                                             id: meta.id,
@@ -7412,7 +7422,7 @@ struct TVHomeView: View {
     private func activateGridHeroSlide(_ meta: NuvioMeta) {
         if gridHeroUsesContinueWatching,
            let item = featureItems.first(where: { $0.meta.id == meta.id }) {
-            if item.isUpNextEntry && !item.hasAired && !item.isAiringToday {
+            if item.isStillToAir {
                 navigateToDetailsFromHome(id: item.meta.id, type: item.meta.type)
             } else {
                 onResumePlayback(item)
@@ -7856,7 +7866,7 @@ struct TVHomeView: View {
                 NSFWVisibility.shared.showsInContinueWatching.toggle()
                 return
             }
-            if item.isUpNextEntry && !item.hasAired && !item.isAiringToday {
+            if item.isStillToAir {
                 navigateToDetailsFromHome(id: item.meta.id, type: item.meta.type)
             } else {
                 onResumePlayback(item)
@@ -7896,7 +7906,7 @@ struct TVHomeView: View {
         let isResumeRow = sectionId == TVHomeSection.continueWatchingId
             || sectionId == TVHomeSection.upcomingId
         if isResumeRow, let item = continueWatchingByMetaId[meta.id] {
-            if item.isUpNextEntry && !item.hasAired && !item.isAiringToday {
+            if item.isStillToAir {
                 navigateToDetailsFromHome(id: meta.id, type: meta.type, restoreCardID: cardKey)
             } else {
                 onResumePlayback(item)
@@ -10285,8 +10295,12 @@ private struct TVFeatureHeroView: View {
     /// The slide's hold-Select menu as data, for the Mac's panel.
     private var macSlideActions: [ContextAction] {
         guard isCarouselMode, let activeItem, activeItem.cardKind != NSFWVisibility.toggleCardID else { return [] }
-        var actions = [ContextAction(label: L10n.string("action_resume", fallback: "Resume")) { onSelect(activeItem) }]
-        if let onStartFromBeginning {
+        // An episode still to air has nothing to play: More Info opens its page.
+        var actions: [ContextAction] = []
+        if !activeItem.isStillToAir {
+            actions.append(ContextAction(label: L10n.string("action_resume", fallback: "Resume")) { onSelect(activeItem) })
+        }
+        if let onStartFromBeginning, !activeItem.isStillToAir {
             actions.append(ContextAction(label: L10n.string("action_start_from_beginning", fallback: "Start from Beginning")) {
                 onStartFromBeginning(activeItem)
             })
@@ -10417,16 +10431,18 @@ private struct TVFeatureHeroView: View {
         .overlay(alignment: .leading) { leftPagingGuard }
         .contextMenu {
             if isCarouselMode, let activeItem, activeItem.cardKind != NSFWVisibility.toggleCardID {
-                Button {
-                    onSelect(activeItem)
-                } label: {
-                    Label(
-                        L10n.string("action_resume", fallback: "Resume"),
-                        systemImage: "play.fill"
-                    )
+                if !activeItem.isStillToAir {
+                    Button {
+                        onSelect(activeItem)
+                    } label: {
+                        Label(
+                            L10n.string("action_resume", fallback: "Resume"),
+                            systemImage: "play.fill"
+                        )
+                    }
                 }
 
-                if let onStartFromBeginning {
+                if let onStartFromBeginning, !activeItem.isStillToAir {
                     Button {
                         onStartFromBeginning(activeItem)
                     } label: {
@@ -10712,14 +10728,15 @@ private struct TVFeatureHeroView: View {
     private func watchPill(_ item: ContinueWatchingItem) -> some View {
         let accent = SettingsAccent.color(for: theme)
         return HStack(spacing: 12) {
-            // A match: Watch Live once it is on, its page before.
-            let upcomingMatch = item.isFixture && !item.isFixtureLive
-            Image(systemName: upcomingMatch ? "info.circle" : "play.fill")
+            // A match: Watch Live once it is on, its page before. An episode
+            // still to air has only its page too.
+            let opensPage = (item.isFixture && !item.isFixtureLive) || item.isStillToAir
+            Image(systemName: opensPage ? "info.circle" : "play.fill")
                 .font(.system(size: 21, weight: .bold))
             Text(
                 item.isFixtureLive
                     ? L10n.string("feature_watch_live", fallback: "Watch Live")
-                    : upcomingMatch
+                    : opensPage
                     ? L10n.string("feature_details", fallback: "Details")
                     : item.isUpNextEntry
                     ? L10n.string("feature_watch_now", fallback: "Watch Now")
