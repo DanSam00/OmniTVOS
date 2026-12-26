@@ -1337,11 +1337,11 @@ struct PhoneCollectionFolderCard: View {
                 RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.08))
                 if let cover = folder.coverImageUrl, !cover.isEmpty {
                     if showsLogo {
-                        PhoneArtwork(url: cover, contentMode: .fit, kind: .backdrop, lightensDarkInk: true)
+                        PhoneArtwork(url: cover, contentMode: .fit, kind: .cover, lightensDarkInk: true)
                             .padding(.horizontal, size.width * 0.1)
                             .padding(.vertical, size.height * 0.1)
                     } else {
-                        PhoneArtwork(url: cover, kind: folder.tileShape == .poster ? .poster : .backdrop)
+                        PhoneArtwork(url: cover, kind: .cover)
                     }
                 } else if let emoji = folder.coverEmoji, !emoji.isEmpty {
                     Text(emoji).font(.system(size: size.height * 0.4))

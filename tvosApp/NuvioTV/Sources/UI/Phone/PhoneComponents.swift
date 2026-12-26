@@ -60,6 +60,9 @@ enum PhoneArtKind {
     case poster
     /// Hero and page backdrops, decoded at screen size.
     case backdrop
+    /// A collection folder's cover, saved on disk and fetched ahead by
+    /// `CollectionArtPrefetch`.
+    case cover
 }
 
 enum PhoneImageLoader {
@@ -70,6 +73,10 @@ enum PhoneImageLoader {
             return await PosterArtworkCache.shared.image(for: url, maxPixelSize: 600)
         case .backdrop:
             return await BackdropImageCache.shared.image(for: url)
+        case .cover:
+            return await PosterArtworkCache.shared.image(
+                for: url, maxPixelSize: CollectionArtPrefetch.coverPixels, isCover: true
+            )
         }
     }
 
@@ -105,14 +112,23 @@ struct PhoneArtwork: View {
     /// A fallback is showing: `url` itself failed, so no sharper copy of it.
     @State private var showsFallback = false
 
+    /// A cover already in memory, so its tile is never blank first.
+    private var immediateCover: UIImage? {
+        guard kind == .cover, let coverURL = url.flatMap(URL.init(string:)),
+              let raw = PosterArtworkCache.shared.cachedImage(
+                  for: coverURL, maxPixelSize: CollectionArtPrefetch.coverPixels
+              ) else { return nil }
+        return lightensDarkInk ? DarkLogoInk.cachedResult(for: coverURL, original: raw) : raw
+    }
+
     private var sharperURL: String? {
         url.flatMap { PhoneArtUpgrade.sharper(than: $0, pixelWidth: pixelWidth, kind: kind) }
     }
 
     var body: some View {
         ZStack {
-            if let image, loadedURL == url {
-                Image(uiImage: image)
+            if let shown = (loadedURL == url ? image : nil) ?? immediateCover {
+                Image(uiImage: shown)
                     .resizable()
                     .aspectRatio(contentMode: contentMode)
                     .transition(.opacity)
@@ -202,7 +218,7 @@ enum PhoneArtUpgrade {
             } else if current == 300 || current == 1280 {
                 widths = tmdbBackdropWidths
             } else {
-                widths = kind == .backdrop ? tmdbBackdropWidths : tmdbPosterWidths
+                widths = kind == .poster ? tmdbPosterWidths : tmdbBackdropWidths
             }
             guard let target = widths.first(where: { $0 >= pixelWidth }) ?? widths.last,
                   target > current else { return nil }

@@ -1354,10 +1354,18 @@ struct CachedFolderCover<Content: View, Placeholder: View>: View {
             // address however many tiles ask, decoded at tile size. The
             // backdrop cache decoded every cover at screen size, in memory
             // only, so a Home full of folders refetched and redecoded them.
-            guard let loaded = await PosterArtworkCache.shared.image(
-                      for: url, maxPixelSize: CollectionArtPrefetch.coverPixels
-                  ),
-                  !Task.isCancelled else {
+            var fetched = await PosterArtworkCache.shared.image(
+                for: url, maxPixelSize: CollectionArtPrefetch.coverPixels, isCover: true
+            )
+            if fetched == nil, !Task.isCancelled {
+                // A slow host timed out: once more before leaving it blank.
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                guard !Task.isCancelled else { return }
+                fetched = await PosterArtworkCache.shared.image(
+                    for: url, maxPixelSize: CollectionArtPrefetch.coverPixels, isCover: true
+                )
+            }
+            guard let loaded = fetched, !Task.isCancelled else {
                 TVHomeDebugTrace.log("folderCover.none cancelled=\(Task.isCancelled) \(url.lastPathComponent)")
                 return
             }

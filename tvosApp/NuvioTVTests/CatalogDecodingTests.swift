@@ -124,6 +124,16 @@ final class CatalogDecodingTests: XCTestCase {
         XCTAssertFalse(PosterDiskCacheFreshness.isFresh(modified: now.addingTimeInterval(-86400.1), now: now, ttl: 86400))
     }
 
+    /// Every row's first tiles come before any row's remainder, once each.
+    func testCollectionCoversAreFetchedFirstTilesFirst() {
+        let long = (0..<10).map { "https://a.test/\($0).png" as String? }
+        let urls = CollectionArtPrefetch.ordered([long, [" https://b.test/0.png ", nil, "", "https://a.test/1.png"]])
+        XCTAssertEqual(urls.count, 11)
+        XCTAssertEqual(urls[7].absoluteString, "https://a.test/7.png")
+        XCTAssertEqual(urls[8].absoluteString, "https://b.test/0.png")
+        XCTAssertEqual(urls[9].absoluteString, "https://a.test/8.png")
+    }
+
     func testPosterArtworkCachePolicyVolatileHosts() {
         XCTAssertTrue(PosterArtworkCachePolicy.isVolatile(URL(string: "https://xperience-app.com/a.jpg")!))
         XCTAssertTrue(PosterArtworkCachePolicy.isVolatile(URL(string: "https://cdn.xperience-app.com/a.jpg")!))

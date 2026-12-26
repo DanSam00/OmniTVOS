@@ -1860,21 +1860,56 @@ actor PosterArtworkCache {
         return cache.object(forKey: "\(url.absoluteString)#\(bounded)" as NSString)
     }
 
-    /// Fetches and decodes ahead of need, a few at a time, so the art is on
-    /// disk and in memory by the time its row is drawn.
-    func prefetch(_ urls: [URL], maxPixelSize: Int) async {
-        var iterator = urls.makeIterator()
+    /// Fetches collection covers ahead of need, a few at a time. The first
+    /// `decoded` are made ready to draw; the rest only go to disk. Decoding
+    /// them all would push the covers on screen out of memory.
+    func prefetchCovers(_ urls: [URL], maxPixelSize: Int, decoded: Int) async {
+        var iterator = urls.enumerated().makeIterator()
         await withTaskGroup(of: Void.self) { group in
-            for _ in 0..<4 {
-                guard let url = iterator.next() else { break }
-                group.addTask { _ = await self.image(for: url, maxPixelSize: maxPixelSize) }
+            func addNext() {
+                guard !Task.isCancelled, let (index, url) = iterator.next() else { return }
+                group.addTask {
+                    if index < decoded {
+                        _ = await self.image(for: url, maxPixelSize: maxPixelSize, isCover: true)
+                    } else if await !PosterDiskCache.covers.contains(url) {
+                        _ = await self.coverData(for: url)
+                    }
+                }
             }
-            while await group.next() != nil {
-                guard !Task.isCancelled, let url = iterator.next() else { continue }
-                group.addTask { _ = await self.image(for: url, maxPixelSize: maxPixelSize) }
-            }
+            for _ in 0..<6 { addNext() }
+            while await group.next() != nil { addNext() }
         }
     }
+
+    private var coverDownloads: [URL: Task<Data?, Never>] = [:]
+
+    /// A cover's bytes: from disk, however old, else one shared download, so
+    /// a tile coming on screen joins the prefetch rather than repeating it.
+    /// An old copy is shown at once and refreshed for next time.
+    private func coverData(for url: URL) async -> Data? {
+        guard !PosterArtworkCachePolicy.isVolatile(url) else {
+            return await downloadPosterData(url: url, revalidate: true)
+        }
+        if let stored = await PosterDiskCache.covers.stored(for: url) {
+            if !stored.isFresh { _ = coverDownload(url) }
+            return stored.data
+        }
+        return await coverDownload(url).value
+    }
+
+    private func coverDownload(_ url: URL) -> Task<Data?, Never> {
+        if let running = coverDownloads[url] { return running }
+        let task = Task.detached(priority: .utility) { () -> Data? in
+            let data = await downloadPosterData(url: url)
+            if let data { await PosterDiskCache.covers.store(data, for: url) }
+            await self.coverDownloadEnded(url)
+            return data
+        }
+        coverDownloads[url] = task
+        return task
+    }
+
+    private func coverDownloadEnded(_ url: URL) { coverDownloads[url] = nil }
 
     init() {
         cache.countLimit = 220
@@ -1896,7 +1931,8 @@ actor PosterArtworkCache {
         cache.removeAllObjects()
     }
 
-    func image(for url: URL, maxPixelSize: Int) async -> UIImage? {
+    /// `isCover`: a collection folder's cover, kept in its own disk cache.
+    func image(for url: URL, maxPixelSize: Int, isCover: Bool = false) async -> UIImage? {
         let boundedPixelSize = min(max(maxPixelSize, 160), 1400)
         let key = "\(url.absoluteString)#\(boundedPixelSize)" as NSString
         let volatile = PosterArtworkCachePolicy.isVolatile(url)
@@ -1910,6 +1946,10 @@ actor PosterArtworkCache {
         }
 
         let task = Task.detached(priority: .utility) { () -> UIImage? in
+            if isCover {
+                guard let data = await self.coverData(for: url) else { return nil }
+                return await PosterDecodeLimiter.shared.image(from: data, maxPixelSize: boundedPixelSize)
+            }
             // Disk before network, like Coil. The bytes are keyed by URL alone,
             // so one stored poster serves every size a card asks for.
             if !volatile, let stored = await PosterDiskCache.shared.data(for: url),
@@ -1942,7 +1982,9 @@ actor PosterArtworkCache {
 /// Coil naturally keeps decode work bounded. Match that behavior so mounting a
 /// newly visible Home shelf cannot fan out into a burst of AppleJPEG workers.
 private actor PosterDecodeLimiter {
-    static let shared = PosterDecodeLimiter(maxConcurrentDecodes: 3)
+    static let shared = PosterDecodeLimiter(
+        maxConcurrentDecodes: max(3, ProcessInfo.processInfo.activeProcessorCount - 3)
+    )
 
     private let maxConcurrentDecodes: Int
     private var activeDecodes = 0
@@ -1991,10 +2033,14 @@ private actor PosterDecodeLimiter {
 /// worse on Apple TV than on Android for identical add-ons. Stored raw and
 /// keyed by URL alone — decoding happens per card, at that card's size.
 private actor PosterDiskCache {
-    static let shared = PosterDiskCache()
+    static let shared = PosterDiskCache(name: "poster_artwork", megabytes: 200)
+    /// Collection folders' covers, apart from posters: a Home with hundreds
+    /// of folders has more cover art than the poster limit, and each launch
+    /// pushed out what the last one saved, so all of it was fetched again.
+    static let covers = PosterDiskCache(name: "collection_covers", megabytes: 600)
 
     private let directory: URL
-    private let maximumBytes = 200 * 1024 * 1024
+    private let maximumBytes: Int
     private let fileManager = FileManager.default
     /// Walking the directory on every write would cost more than the eviction
     /// saves, so the sweep runs once per batch of new artwork.
@@ -2009,20 +2055,29 @@ private actor PosterDiskCache {
     /// as immutable. Future freshness is governed by `freshnessTTL`.
     private static let storageVersion = "v2"
 
-    init() {
+    init(name: String, megabytes: Int) {
+        maximumBytes = megabytes * 1024 * 1024
         let caches = fileManager.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-        directory = caches.appendingPathComponent("poster_artwork", isDirectory: true)
+        directory = caches.appendingPathComponent(name, isDirectory: true)
         try? fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
     }
 
     func data(for url: URL) -> Data? {
+        guard let stored = stored(for: url), stored.isFresh else { return nil }
+        return stored.data
+    }
+
+    /// The saved bytes whatever their age, and whether they are still fresh.
+    func stored(for url: URL) -> (data: Data, isFresh: Bool)? {
         let file = fileURL(for: url)
         guard let attributes = try? fileManager.attributesOfItem(atPath: file.path),
               let modified = attributes[.modificationDate] as? Date,
-              PosterDiskCacheFreshness.isFresh(modified: modified, now: Date(), ttl: Self.freshnessTTL) else {
-            return nil
-        }
-        return try? Data(contentsOf: file, options: .mappedIfSafe)
+              let data = try? Data(contentsOf: file, options: .mappedIfSafe) else { return nil }
+        return (data, PosterDiskCacheFreshness.isFresh(modified: modified, now: Date(), ttl: Self.freshnessTTL))
+    }
+
+    func contains(_ url: URL) -> Bool {
+        fileManager.fileExists(atPath: fileURL(for: url).path)
     }
 
     func store(_ data: Data, for url: URL) {

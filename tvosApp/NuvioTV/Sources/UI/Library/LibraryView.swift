@@ -411,7 +411,10 @@ public struct LibraryView: View {
             macFocus.update(macBands)
             macFocus.syncClaim(isCurrent: tab == .library)
         }
-        .onChange(of: viewModel.sortedAndGroupedItems.keys.sorted()) { _, _ in
+        // The titles themselves, not just the groups: Content, Watched and Genre
+        // narrow a group without renaming it, and the caret then walked the
+        // hidden titles. Covers sorting, grouping and removals as well.
+        .onChange(of: viewModel.sortedAndGroupedItems.mapValues { $0.map(\.id) }) { _, _ in
             macFocus.update(macBands)
         }
         // The Saved/Cloud switch swaps the whole list out from under the caret.
@@ -421,8 +424,6 @@ public struct LibraryView: View {
         .onReceive(DownloadManager.shared.$records.map { Set($0.keys) }.removeDuplicates()) { _ in
             macFocus.update(macBands)
         }
-        .onChange(of: viewModel.groupOption) { _, _ in macFocus.update(macBands) }
-        .onChange(of: viewModel.sortOption) { _, _ in macFocus.update(macBands) }
         .onReceive(keyRouter.presses.map(Optional.some)) { press in
             guard let press else { return }
             // Escape steps back up the folders; the caret model leaves it to us.

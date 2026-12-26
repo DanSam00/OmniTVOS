@@ -197,7 +197,9 @@ struct CalendarView: View {
             macFocus.update(macBands)
             macFocus.syncClaim(isCurrent: tab == .calendar)
         }
-        .onChange(of: viewModel.days.map(\.id)) { _, _ in macFocus.update(macBands) }
+        // Each day's entries, not just the days: a filter can change what a day
+        // holds while the day itself stays.
+        .onChange(of: viewModel.days.map { [$0.id] + $0.entries.map(\.id) }) { _, _ in macFocus.update(macBands) }
         .onChange(of: mode) { _, _ in macFocus.update(macBands) }
         .onChange(of: monthAnchor) { _, _ in macFocus.update(macBands) }
         .onChange(of: viewModel.entriesByDay.count) { _, _ in macFocus.update(macBands) }
